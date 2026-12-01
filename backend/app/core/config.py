@@ -1,0 +1,54 @@
+from functools import lru_cache
+from typing import List
+
+from pydantic import field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    APP_ENV: str = "development"
+    APP_NAME: str = "GON.PE"
+    BASE_DOMAIN: str = "gon.pe"
+    API_V1_PREFIX: str = "/api/v1"
+    CORS_ORIGINS: str = "http://localhost:3000,http://127.0.0.1:3000"
+
+    # Production uses PostgreSQL (postgresql+asyncpg://...).
+    # Local dev defaults to async SQLite so Phase 1 can run without Docker if needed.
+    DATABASE_URL: str = "sqlite+aiosqlite:///./gonpe_dev.db"
+    REDIS_URL: str = "redis://localhost:6379/0"
+
+    JWT_SECRET_KEY: str = "dev-only-change-in-production-at-least-32-bytes-key"
+    WIZARD_ENCRYPTION_KEY: str = ""
+    JWT_ALGORITHM: str = "HS256"
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
+    REFRESH_TOKEN_EXPIRE_DAYS: int = 7
+
+    SUBDOMAIN_RESERVATION_TTL_MINUTES: int = 30
+    ORDER_EXPIRES_MINUTES: int = 1440  # 24h aligned with PAY SOFIA default
+
+    RATE_LIMIT_ENABLED: bool = True
+    RATE_LIMIT_AUTH_PER_MINUTE: int = 30
+    RATE_LIMIT_SUBDOMAIN_PER_MINUTE: int = 60
+
+    @property
+    def cors_origins_list(self) -> List[str]:
+        return [origin.strip() for origin in self.CORS_ORIGINS.split(",") if origin.strip()]
+
+    @field_validator("BASE_DOMAIN")
+    @classmethod
+    def normalize_base_domain(cls, v: str) -> str:
+        return v.strip().lower().strip(".")
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
+
+
+settings = get_settings()

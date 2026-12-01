@@ -1,0 +1,444 @@
+export type UserRole = "SUPER_ADMIN" | "ADMIN" | "SUPPORT" | "CUSTOMER";
+export type PlanType = "HOSTING" | "EMAIL" | "BUNDLE";
+export type BillingCycle = "MONTHLY" | "QUARTERLY" | "SEMIANNUAL" | "ANNUAL";
+export type OrderStatus =
+  | "DRAFT"
+  | "PENDING_PAYMENT"
+  | "PAID"
+  | "CONFIGURING"
+  | "PROVISIONING"
+  | "ACTIVE"
+  | "PROVISIONING_FAILED"
+  | "CANCELLED"
+  | "REFUNDED";
+
+export interface CustomerSummary {
+  id: string;
+  customer_ref: string;
+  business_name: string | null;
+  document_type: string | null;
+  document_number: string | null;
+  phone: string | null;
+  address: string | null;
+  status: string;
+}
+
+export interface UserOut {
+  id: string;
+  email: string;
+  full_name: string;
+  role: UserRole;
+  is_active: boolean;
+  last_login_at: string | null;
+  created_at: string;
+  customer: CustomerSummary | null;
+}
+
+export interface TokenResponse {
+  access_token: string;
+  refresh_token: string;
+  token_type: string;
+  user: UserOut;
+}
+
+export interface PlanFeature {
+  id: string;
+  feature_key: string;
+  label: string;
+  value_int: number | null;
+  value_str: string | null;
+  value_bool: boolean | null;
+  sort_order: number;
+}
+
+export interface Plan {
+  id: string;
+  code: string;
+  name: string;
+  tagline: string | null;
+  description: string | null;
+  plan_type: PlanType;
+  billing_cycle: BillingCycle;
+  currency: string;
+  price_pen: string;
+  includes_hosting: boolean;
+  includes_email: boolean;
+  is_featured: boolean;
+  is_active: boolean;
+  sort_order: number;
+  features: PlanFeature[];
+}
+
+export interface SubdomainCheckResponse {
+  available: boolean;
+  label: string;
+  fqdn: string;
+  reason: string | null;
+}
+
+export interface SubdomainReservation {
+  id: string;
+  label: string;
+  fqdn: string;
+  reservation_token: string;
+  status: string;
+  expires_at: string;
+  created_at: string;
+}
+
+export interface SubdomainOut {
+  id: string;
+  label: string;
+  fqdn: string;
+  customer_id: string | null;
+  status: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface MySubdomainsResponse {
+  subdomains: SubdomainOut[];
+  active_reservations: SubdomainReservation[];
+}
+
+export interface OrderItem {
+  id: string;
+  plan_id: string;
+  plan_code: string;
+  plan_name: string;
+  service_type: string;
+  quantity: number;
+  unit_price: string;
+  total_price: string;
+  plan_snapshot: Record<string, unknown>;
+}
+
+export interface Order {
+  id: string;
+  order_ref: string;
+  customer_id: string;
+  subdomain_fqdn: string;
+  status: OrderStatus;
+  currency: string;
+  subtotal_amount: string;
+  total_amount: string;
+  expires_at: string | null;
+  paid_at: string | null;
+  cancelled_at: string | null;
+  notes: string | null;
+  items: OrderItem[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AdminDashboard {
+  total_customers: number;
+  active_plans: number;
+  total_orders: number;
+  pending_payment_orders: number;
+  active_subdomains: number;
+  active_reservations: number;
+  recent_audit_count: number;
+}
+
+export interface AdminCustomer extends CustomerSummary {
+  user_id: string;
+  email: string;
+  full_name: string;
+  created_at: string;
+}
+
+export interface CheckoutDraft {
+  planId: string;
+  planName: string;
+  planPrice: string;
+  reservationToken: string;
+  subdomainFqdn: string;
+  expiresAt: string;
+}
+
+export type PaySofiaOrderStatus =
+  | "pending"
+  | "approved"
+  | "rejected"
+  | "cancelled"
+  | "refunded"
+  | "disputed";
+
+export interface PaymentTransaction {
+  id: string;
+  pay_sofia_tx_id: string;
+  provider_payment_id: string;
+  status: string;
+  status_detail: string | null;
+  amount: string;
+  amount_refunded: string;
+  fee_amount: string | null;
+  net_amount: string | null;
+  payment_method: string | null;
+  approved_at: string | null;
+}
+
+export interface Payment {
+  id: string;
+  order_id: string;
+  pay_sofia_order_id: string | null;
+  consumer_order_ref: string;
+  organization_ref: string;
+  product_code: string;
+  provider: string;
+  provider_status: PaySofiaOrderStatus | string;
+  currency: string;
+  amount: string;
+  amount_refunded: string;
+  checkout_url: string | null;
+  expires_at: string | null;
+  last_synced_at: string | null;
+  transactions: PaymentTransaction[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface OrderPaymentStatus {
+  order_id: string;
+  order_ref: string;
+  order_status: OrderStatus;
+  subdomain_fqdn: string;
+  wizard_enabled: boolean;
+  can_retry: boolean;
+  payment: Payment | null;
+}
+
+export interface AdminRefundResponse {
+  refund_id: string;
+  payment_order_id: string;
+  amount: string;
+  status: "requested" | "approved" | "rejected";
+  created_at: string;
+  payment: Payment;
+  order_status: OrderStatus;
+}
+
+export interface WizardTemplate {
+  slug: string;
+  name: string;
+  description: string;
+  wp_theme: string;
+}
+
+export interface WizardCategory {
+  code: string;
+  label: string;
+}
+
+export interface WizardCatalog {
+  templates: WizardTemplate[];
+  categories: WizardCategory[];
+}
+
+export interface SocialLinks {
+  facebook?: string | null;
+  instagram?: string | null;
+  whatsapp?: string | null;
+  linkedin?: string | null;
+  tiktok?: string | null;
+}
+
+export interface WordPressConfig {
+  site_title: string;
+  business_name: string;
+  description: string;
+  business_category: string;
+  template_slug: string;
+  contact_name: string | null;
+  business_address: string | null;
+  contact_phone: string | null;
+  contact_email: string;
+  social_links: SocialLinks;
+  wp_admin_user: string;
+  has_admin_password: boolean;
+}
+
+export interface MailboxConfigOut {
+  local_part: string;
+  email_address: string;
+  display_name: string | null;
+  quota_mb: number;
+  has_password: boolean;
+}
+
+export interface EmailAliasConfigOut {
+  source_local_part: string;
+  source_email: string;
+  destinations: string[];
+}
+
+export interface EmailConfigOut {
+  mailboxes: MailboxConfigOut[];
+  aliases: EmailAliasConfigOut[];
+  total_allocated_mb: number;
+}
+
+export interface PlanLimits {
+  includes_hosting: boolean;
+  includes_email: boolean;
+  max_disk_mb: number;
+  max_mailboxes: number;
+  quota_per_mailbox_mb: number;
+  total_mail_quota_mb: number;
+  max_aliases: number;
+  hourly_send_limit: number;
+  daily_send_limit: number;
+}
+
+export interface WizardState {
+  order_id: string;
+  order_ref: string;
+  order_status: OrderStatus;
+  subdomain_fqdn: string;
+  plan_name: string;
+  plan_limits: PlanLimits;
+  current_step: string;
+  wp_config: WordPressConfig | null;
+  email_config: EmailConfigOut | null;
+  is_wordpress_ready: boolean;
+  is_email_ready: boolean;
+  can_confirm: boolean;
+  confirmed_at: string | null;
+  provisioning_job_id: string | null;
+}
+
+export interface ProvisioningJobStep {
+  id: string;
+  step_order: number;
+  step_name: string;
+  status: string;
+  attempts: number;
+  output_meta: Record<string, unknown> | null;
+  error_detail: string | null;
+  started_at: string | null;
+  finished_at: string | null;
+}
+
+export interface ProvisioningJob {
+  id: string;
+  order_id: string;
+  customer_id: string;
+  job_type: string;
+  status: string;
+  attempts: number;
+  max_attempts: number;
+  started_at: string | null;
+  finished_at: string | null;
+  error_summary: string | null;
+  steps: ProvisioningJobStep[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface HostingService {
+  id: string;
+  subdomain_id: string;
+  subdomain_fqdn: string;
+  status: string;
+  wp_admin_user: string | null;
+  wp_site_title: string | null;
+  wp_theme: string | null;
+  ssl_status: string;
+  disk_quota_mb: number;
+  disk_used_mb: number;
+  created_at: string;
+}
+
+export interface MailboxItem {
+  id: string;
+  local_part: string;
+  email_address: string;
+  display_name: string | null;
+  quota_mb: number;
+  used_mb: number;
+  status: string;
+  mailu_synced_at: string | null;
+}
+
+export interface EmailAliasItem {
+  id: string;
+  source_email: string;
+  destination_emails: string[];
+  is_active: boolean;
+}
+
+export interface EmailService {
+  id: string;
+  subdomain_id: string;
+  domain_name: string;
+  status: string;
+  max_mailboxes: number;
+  quota_per_mailbox_mb: number;
+  total_quota_mb: number;
+  hourly_send_limit: number;
+  daily_send_limit: number;
+  reputation_status: string;
+  spf_verified: boolean;
+  dkim_verified: boolean;
+  dmarc_verified: boolean;
+  mailboxes: MailboxItem[];
+  aliases: EmailAliasItem[];
+  created_at: string;
+}
+
+export interface CustomerServicesOverview {
+  hosting_services: HostingService[];
+  email_services: EmailService[];
+  provisioning_jobs: ProvisioningJob[];
+}
+
+export interface ServerAlert {
+  severity: "WARNING" | "CRITICAL" | string;
+  code: string;
+  message: string;
+}
+
+export interface ServerItem {
+  id: string;
+  code: string;
+  name: string;
+  role: string;
+  hostname: string;
+  public_ipv4: string;
+  mail_outbound_ipv4: string | null;
+  wg_ipv4: string | null;
+  is_active: boolean;
+  health_status: string;
+  capacity_meta: {
+    cpu_pct?: number;
+    ram_pct?: number;
+    disk_pct?: number;
+    mail_queue_depth?: number;
+    dnsbl_listed?: string[];
+  } | null;
+  last_heartbeat_at: string | null;
+  alerts: ServerAlert[];
+}
+
+export interface BackupItem {
+  id: string;
+  target_type: string;
+  target_id: string | null;
+  storage_path: string;
+  size_bytes: number;
+  checksum_sha256: string | null;
+  status: string;
+  retention_until: string | null;
+  created_at: string;
+}
+
+export interface AuditLogItem {
+  id: string;
+  actor_role: string | null;
+  actor_ip: string | null;
+  action: string;
+  resource_type: string;
+  resource_id: string | null;
+  created_at: string;
+}

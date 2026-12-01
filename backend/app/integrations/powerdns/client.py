@@ -1,0 +1,115 @@
+from typing import Any
+
+import httpx
+
+from app.integrations.powerdns.config import PowerDnsConfig, get_powerdns_config
+from app.integrations.powerdns.exceptions import PowerDnsAPIError, PowerDnsConfigError
+
+
+def canonical_fqdn(name: str) -> str:
+    cleaned = name.strip().lower()
+    return cleaned if cleaned.endswith(".") else f"{cleaned}."
+
+
+def format_txt_content(value: str) -> str:
+    """Quote and split TXT content into <=255-byte chunks per DNS RFC rules."""
+    raw = value.strip()
+    if raw.startswith('"') and raw.endswith('"') and len(raw) <= 255:
+        return raw
+    unquoted = raw.strip('"')
+    chunks = [unquoted[i : i + 250] for i in range(0, len(unquoted), 250)] or [""]
+    return " ".join(f'"{chunk}"' for chunk in chunks)
+
+
+class PowerDnsClient:
+    """PowerDNS Authoritative HTTP API v1 client (WireGuard-only)."""
+
+    def __init__(
+        self,
+        config: PowerDnsConfig | None = None,
+        transport: httpx.AsyncBaseTransport | None = None,
+    ) -> None:
+        self.config = config or get_powerdns_config()
+        self._transport = transport
+
+    def _headers(self) -> dict[str, str]:
+        api_key = self.config.POWERDNS_API_KEY.strip()
+        if not api_key:
+            raise PowerDnsConfigError("POWERDNS_API_KEY no está configurada.")
+        return {
+            "X-API-Key": api_key,
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+        }
+
+    async def patch_rrsets(self, rrsets: list[dict[str, Any]]) -> None:
+        url = f"/servers/{self.config.POWERDNS_SERVER_ID}/zones/{self.config.canonical_zone}"
+        async with httpx.AsyncClient(
+            base_url=self.config.base_url,
+            timeout=self.config.POWERDNS_TIMEOUT_SECONDS,
+            transport=self._transport,
+        ) as client:
+            resp = await client.patch(url, headers=self._headers(), json={"rrsets": rrsets})
+            if resp.status_code not in (200, 204):
+                raise PowerDnsAPIError(
+                    f"PowerDNS PATCH falló con HTTP {resp.status_code}: {resp.text[:200]}",
+                    status_code=resp.status_code,
+                )
+
+    async def get_zone(self) -> dict[str, Any]:
+        url = f"/servers/{self.config.POWERDNS_SERVER_ID}/zones/{self.config.canonical_zone}"
+        async with httpx.AsyncClient(
+            base_url=self.config.base_url,
+            timeout=self.config.POWERDNS_TIMEOUT_SECONDS,
+            transport=self._transport,
+        ) as client:
+            resp = await client.get(url, headers=self._headers())
+            if resp.status_code != 200:
+                raise PowerDnsAPIError(
+                    f"PowerDNS GET zone falló con HTTP {resp.status_code}",
+                    status_code=resp.status_code,
+                )
+            return resp.json()
+
+    async def upsert_record(
+        self,
+        *,
+        name: str,
+        record_type: str,
+        content: str,
+        ttl: int = 300,
+    ) -> dict[str, Any]:
+        fqdn = canonical_fqdn(name)
+        rtype = record_type.upper()
+        formatted = format_txt_content(content) if rtype == "TXT" else content
+        rrset = {
+            "name": fqdn,
+            "type": rtype,
+            "ttl": ttl,
+            "changetype": "REPLACE",
+            "records": [{"content": formatted, "disabled": False}],
+        }
+        await self.patch_rrsets([rrset])
+        return {"name": fqdn, "type": rtype, "ttl": ttl, "content": formatted}
+
+    async def delete_record(self, *, name: str, record_type: str) -> None:
+        rrset = {
+            "name": canonical_fqdn(name),
+            "type": record_type.upper(),
+            "changetype": "DELETE",
+        }
+        await self.patch_rrsets([rrset])
+
+    async def verify_records_exist(self, expected: list[tuple[str, str]]) -> dict[str, Any]:
+        zone = await self.get_zone()
+        present = {
+            (r["name"].lower(), r["type"].upper())
+            for r in (zone.get("rrsets") or [])
+            if r.get("records")
+        }
+        missing = [
+            f"{canonical_fqdn(name)} {rtype.upper()}"
+            for name, rtype in expected
+            if (canonical_fqdn(name), rtype.upper()) not in present
+        ]
+        return {"verified": len(missing) == 0, "missing": missing}

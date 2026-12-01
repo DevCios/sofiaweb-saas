@@ -1,0 +1,25 @@
+# /etc/powerdns/pdns.conf on VPS 2 (Authoritative Primary for gon.pe)
+launch=gmysql
+gmysql-host=127.0.0.1
+gmysql-port=3306
+gmysql-dbname=powerdns_gonpe
+gmysql-user=pdns_gonpe
+gmysql-password=REPLACE_WITH_STRONG_PDNS_DB_PASSWORD
+
+# Primary authoritative + AXFR + TSIG to External Secondary DNS (no single point of failure)
+primary=yes
+allow-axfr-ips=127.0.0.1,REPLACE_WITH_SECONDARY_DNS_IPV4
+also-notify=REPLACE_WITH_SECONDARY_DNS_IPV4
+disable-axfr=no
+
+# HTTP REST API bound STRICTLY to WireGuard interface (never public!)
+api=yes
+api-key=REPLACE_WITH_STRONG_PDNS_API_KEY
+webserver=yes
+webserver-address=10.50.0.2
+webserver-port=8081
+webserver-allow-from=10.50.0.1/32
+
+# Hardening
+version-string=anonymous
+default-ttl=300

@@ -1,0 +1,98 @@
+# Mailu Centralized Multi-Domain Stack for VPS 2 (Coexisting cleanly with OpenLiteSpeed)
+services:
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    volumes:
+      - /mailu/redis:/data
+    networks:
+      - mailu_net
+
+  front:
+    image: ghcr.io/mailu/nginx:2024.06
+    restart: unless-stopped
+    env_file: mailu.env
+    ports:
+      # Mail protocols exposed publicly on VPS 2
+      - "${VPS2_PUBLIC_IPV4:?Set VPS2_PUBLIC_IPV4}:25:25"
+      - "${VPS2_PUBLIC_IPV4}:465:465"
+      - "${VPS2_PUBLIC_IPV4}:587:587"
+      - "${VPS2_PUBLIC_IPV4}:993:993"
+      # Webmail bound ONLY to loopback for OpenLiteSpeed reverse proxy (mail.gon.pe)
+      - "127.0.0.1:8080:80"
+      # Admin & REST API bound ONLY to WireGuard interface (reachable strictly from VPS 1)
+      - "10.50.0.2:8444:80"
+    volumes:
+      - /mailu/certs:/certs:ro
+      - /mailu/overrides/nginx:/overrides:ro
+    networks:
+      - mailu_net
+
+  admin:
+    image: ghcr.io/mailu/admin:2024.06
+    restart: unless-stopped
+    env_file: mailu.env
+    volumes:
+      - /mailu/data:/data
+      - /mailu/dkim:/dkim
+    depends_on:
+      - redis
+    networks:
+      - mailu_net
+
+  imap:
+    image: ghcr.io/mailu/dovecot:2024.06
+    restart: unless-stopped
+    env_file: mailu.env
+    volumes:
+      - /mailu/mail:/mail
+      - /mailu/overrides/dovecot:/overrides:ro
+    depends_on:
+      - front
+    networks:
+      - mailu_net
+
+  smtp:
+    image: ghcr.io/mailu/postfix:2024.06
+    restart: unless-stopped
+    env_file: mailu.env
+    volumes:
+      - /mailu/mailqueue:/queue
+      - /mailu/overrides/postfix:/overrides:ro
+    depends_on:
+      - front
+    networks:
+      - mailu_net
+
+  antispam:
+    image: ghcr.io/mailu/rspamd:2024.06
+    restart: unless-stopped
+    env_file: mailu.env
+    volumes:
+      - /mailu/filter:/var/lib/rspamd
+      - /mailu/overrides/rspamd:/overrides:ro
+    depends_on:
+      - front
+      - redis
+    networks:
+      - mailu_net
+
+  webmail:
+    image: ghcr.io/mailu/webmail:2024.06
+    restart: unless-stopped
+    env_file: mailu.env
+    volumes:
+      - /mailu/webmail:/data
+      - /mailu/overrides/roundcube:/overrides:ro
+    depends_on:
+      - front
+    networks:
+      - mailu_net
+
+networks:
+  mailu_net:
+    driver: bridge
+    ipam:
+      driver: default
+      config:
+        - subnet: 192.168.203.0/24

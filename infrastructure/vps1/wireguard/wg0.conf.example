@@ -1,0 +1,13 @@
+# /etc/wireguard/wg0.conf on VPS 1 (Application Server — Control Plane)
+[Interface]
+Address = 10.50.0.1/24
+ListenPort = 51820
+PrivateKey = REPLACE_WITH_VPS1_PRIVATE_KEY
+
+[Peer]
+# VPS 2 (Hosting & Mail Server — Data Plane)
+PublicKey = REPLACE_WITH_VPS2_PUBLIC_KEY
+PresharedKey = REPLACE_WITH_SHARED_PSK
+Endpoint = REPLACE_WITH_VPS2_PUBLIC_IP:51820
+AllowedIPs = 10.50.0.2/32
+PersistentKeepalive = 25

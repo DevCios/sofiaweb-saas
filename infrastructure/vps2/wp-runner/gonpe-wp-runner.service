@@ -1,0 +1,20 @@
+[Unit]
+Description=GON.PE Hardened WP-CLI Runner (WireGuard only)
+After=network-online.target wg-quick@wg0.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=gonpe-runner
+Group=gonpe-runner
+WorkingDirectory=/opt/gonpe-wp-runner
+EnvironmentFile=/etc/gonpe/wp-runner.env
+ExecStart=/opt/gonpe-wp-runner/.venv/bin/uvicorn app:app --host 10.50.0.2 --port 8450 --workers 2
+Restart=always
+RestartSec=5
+PrivateTmp=true
+ProtectHome=false
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target

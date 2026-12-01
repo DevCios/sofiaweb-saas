@@ -1,0 +1,685 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
+import {
+  Activity,
+  CreditCard,
+  Database,
+  FileText,
+  LayoutDashboard,
+  Package,
+  Play,
+  Receipt,
+  RefreshCw,
+  Save,
+  Server,
+  Users,
+  Wrench,
+} from "lucide-react";
+
+import { Navbar } from "@/components/Navbar";
+import { api, getStoredUser } from "@/lib/api";
+import type {
+  AdminCustomer,
+  AdminDashboard,
+  AuditLogItem,
+  BackupItem,
+  Order,
+  Payment,
+  Plan,
+  ProvisioningJob,
+  ServerItem,
+} from "@/types/api";
+
+type AdminTab =
+  | "resumen"
+  | "planes"
+  | "clientes"
+  | "pedidos"
+  | "pagos"
+  | "aprovisionamiento"
+  | "infra"
+  | "backups"
+  | "auditoria";
+
+export default function AdminPanelPage() {
+  const router = useRouter();
+  const [tab, setTab] = useState<AdminTab>("resumen");
+  const [dashboard, setDashboard] = useState<AdminDashboard | null>(null);
+  const [plans, setPlans] = useState<Plan[]>([]);
+  const [customers, setCustomers] = useState<AdminCustomer[]>([]);
+  const [orders, setOrders] = useState<Order[]>([]);
+  const [payments, setPayments] = useState<Payment[]>([]);
+  const [jobs, setJobs] = useState<ProvisioningJob[]>([]);
+  const [servers, setServers] = useState<ServerItem[]>([]);
+  const [backups, setBackups] = useState<BackupItem[]>([]);
+  const [auditLogs, setAuditLogs] = useState<AuditLogItem[]>([]);
+  const [refundReason, setRefundReason] = useState<Record<string, string>>({});
+  const [refundAmount, setRefundAmount] = useState<Record<string, string>>({});
+  const [loading, setLoading] = useState(true);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [priceEdits, setPriceEdits] = useState<Record<string, string>>({});
+  const [nameEdits, setNameEdits] = useState<Record<string, string>>({});
+
+  const loadAdminData = async () => {
+    try {
+      const [dash, p, c, o, pays, provJobs, srvs, bks, logs] = await Promise.all([
+        api.adminDashboard(),
+        api.adminPlans(),
+        api.adminCustomers(),
+        api.adminOrders(),
+        api.adminPayments(),
+        api.adminProvisioningJobs(),
+        api.adminServers(),
+        api.adminBackups(),
+        api.adminAuditLogs(),
+      ]);
+      setDashboard(dash);
+      setPlans(p);
+      setCustomers(c);
+      setOrders(o);
+      setPayments(pays);
+      setJobs(provJobs);
+      setServers(srvs);
+      setBackups(bks);
+      setAuditLogs(logs);
+      const prices: Record<string, string> = {};
+      const names: Record<string, string> = {};
+      p.forEach((pl) => {
+        prices[pl.id] = pl.price_pen;
+        names[pl.id] = pl.name;
+      });
+      setPriceEdits(prices);
+      setNameEdits(names);
+    } catch {
+      router.replace("/login");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    const user = getStoredUser();
+    if (!user || !["SUPER_ADMIN", "ADMIN", "SUPPORT"].includes(user.role)) {
+      router.replace("/login");
+      return;
+    }
+    loadAdminData();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const handleSavePlan = async (plan: Plan) => {
+    setNotice(null);
+    try {
+      await api.adminUpdatePlan(plan.id, {
+        name: nameEdits[plan.id],
+        price_pen: priceEdits[plan.id],
+      });
+      setNotice(`Plan ${plan.code} actualizado correctamente.`);
+      await loadAdminData();
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : "No se pudo actualizar el plan.");
+    }
+  };
+
+  const handleTogglePlanActive = async (plan: Plan) => {
+    setNotice(null);
+    try {
+      await api.adminUpdatePlan(plan.id, { is_active: !plan.is_active });
+      setNotice(`Estado del plan ${plan.code} actualizado.`);
+      await loadAdminData();
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : "Error al cambiar estado del plan.");
+    }
+  };
+
+  const handleAdminSyncPayment = async (paymentId: string) => {
+    setNotice(null);
+    try {
+      const res = await api.adminSyncPayment(paymentId);
+      setNotice(
+        `Pago sincronizado con PAY SOFIA: ${res.payment?.provider_status} (Pedido: ${res.order_status}).`
+      );
+      await loadAdminData();
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : "Error sincronizando pago.");
+    }
+  };
+
+  const handleAdminRefund = async (payment: Payment) => {
+    const reason = (refundReason[payment.id] || "").trim();
+    if (reason.length < 3) {
+      setNotice("Ingresa un motivo de reembolso (mínimo 3 caracteres).");
+      return;
+    }
+    const amt = (refundAmount[payment.id] || "").trim();
+    setNotice(null);
+    try {
+      const res = await api.adminRefundPayment(payment.id, {
+        amount: amt || undefined,
+        reason,
+      });
+      setNotice(
+        `Reembolso ${res.refund_id} (${res.status}) procesado por PEN ${res.amount}. Pedido: ${res.order_status}.`
+      );
+      await loadAdminData();
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : "Error al procesar reembolso.");
+    }
+  };
+
+  const handleRunProvisioningJob = async (jobId: string) => {
+    setNotice(null);
+    try {
+      const res = await api.adminRunProvisioningJob(jobId);
+      setNotice(`Trabajo ${res.id.slice(0, 8)} finalizado con estado: ${res.status}.`);
+      await loadAdminData();
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : "Error ejecutando aprovisionamiento.");
+    }
+  };
+
+  if (loading) {
+    return (
+      <div className="min-h-screen bg-slate-50">
+        <Navbar />
+        <div className="mx-auto max-w-7xl px-4 py-16 text-center text-sm text-slate-500">
+          Cargando panel administrativo...
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen flex flex-col bg-slate-50">
+      <Navbar />
+      <div className="mx-auto flex w-full max-w-7xl flex-1 flex-col gap-6 px-4 py-8 sm:px-6 lg:flex-row lg:px-8">
+        <aside className="w-full shrink-0 lg:w-64">
+          <div className="rounded-2xl border border-slate-200 bg-white p-3 shadow-sm space-y-1">
+            <p className="px-3 py-2 text-xs font-bold uppercase tracking-wider text-indigo-600">
+              Administración GON.PE
+            </p>
+            {[
+              { key: "resumen" as const, label: "Resumen & KPIs", icon: LayoutDashboard },
+              { key: "planes" as const, label: "Planes (4 iniciales)", icon: Package },
+              { key: "clientes" as const, label: "Clientes", icon: Users },
+              { key: "pedidos" as const, label: "Pedidos", icon: Receipt },
+              { key: "pagos" as const, label: "Pagos & Reembolsos", icon: CreditCard },
+              { key: "aprovisionamiento" as const, label: "Aprovisionamiento", icon: Wrench },
+              { key: "infra" as const, label: "Servidores VPS 1 / 2", icon: Server },
+              { key: "backups" as const, label: "Backups cifrados", icon: Database },
+              { key: "auditoria" as const, label: "Auditoría y logs", icon: FileText },
+            ].map((item) => {
+              const Icon = item.icon;
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  onClick={() => setTab(item.key)}
+                  className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-sm font-medium transition ${
+                    tab === item.key
+                      ? "bg-indigo-50 text-indigo-700"
+                      : "text-slate-600 hover:bg-slate-50"
+                  }`}
+                >
+                  <Icon className="h-4 w-4" />
+                  {item.label}
+                </button>
+              );
+            })}
+          </div>
+        </aside>
+
+        <main className="flex-1 space-y-6">
+          {notice && (
+            <div className="rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-3 text-sm text-indigo-900">
+              {notice}
+            </div>
+          )}
+
+          {tab === "resumen" && dashboard && (
+            <div className="space-y-6">
+              <h1 className="text-2xl font-bold text-slate-900">Panel Central Administrativo</h1>
+              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                {[
+                  { label: "Clientes", val: dashboard.total_customers },
+                  { label: "Planes activos", val: dashboard.active_plans },
+                  { label: "Pedidos totales", val: dashboard.total_orders },
+                  { label: "Pendientes de pago", val: dashboard.pending_payment_orders },
+                  { label: "Subdominios activos", val: dashboard.active_subdomains },
+                  { label: "Reservas temporales", val: dashboard.active_reservations },
+                  { label: "Eventos auditoría", val: dashboard.recent_audit_count },
+                ].map((kpi) => (
+                  <div
+                    key={kpi.label}
+                    className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"
+                  >
+                    <p className="text-xs font-semibold uppercase text-slate-500">{kpi.label}</p>
+                    <p className="mt-2 text-3xl font-extrabold text-slate-900">{kpi.val}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {tab === "planes" && (
+            <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+              <div className="mb-4">
+                <h2 className="text-lg font-bold text-slate-900">Gestión de Planes Comerciales</h2>
+                <p className="text-xs text-slate-500">
+                  Edita nombres, precios en PEN y disponibilidad de los 4 planes iniciales en vivo.
+                </p>
+              </div>
+              <div className="space-y-4">
+                {plans.map((plan) => (
+                  <div
+                    key={plan.id}
+                    className="flex flex-col gap-3 rounded-xl border border-slate-200 p-4 sm:flex-row sm:items-center sm:justify-between"
+                  >
+                    <div className="flex-1 grid gap-3 sm:grid-cols-3">
+                      <div>
+                        <span className="text-[11px] font-mono text-slate-400">{plan.code}</span>
+                        <input
+                          type="text"
+                          value={nameEdits[plan.id] || ""}
+                          onChange={(e) =>
+                            setNameEdits((prev) => ({ ...prev, [plan.id]: e.target.value }))
+                          }
+                          className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm font-semibold"
+                        />
+                      </div>
+                      <div>
+                        <span className="text-[11px] text-slate-500">Precio mensual (PEN)</span>
+                        <input
+                          type="text"
+                          value={priceEdits[plan.id] || ""}
+                          onChange={(e) =>
+                            setPriceEdits((prev) => ({ ...prev, [plan.id]: e.target.value }))
+                          }
+                          className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm font-mono"
+                        />
+                      </div>
+                      <div className="flex items-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => handleSavePlan(plan)}
+                          className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-3 py-2 text-xs font-semibold text-white hover:bg-indigo-700"
+                        >
+                          <Save className="h-3.5 w-3.5" />
+                          Guardar
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleTogglePlanActive(plan)}
+                          className={`rounded-lg px-3 py-2 text-xs font-semibold ${
+                            plan.is_active
+                              ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                              : "bg-slate-100 text-slate-600 border border-slate-200"
+                          }`}
+                        >
+                          {plan.is_active ? "Activo" : "Inactivo"}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {tab === "clientes" && (
+            <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+              <h2 className="text-lg font-bold text-slate-900 mb-4">Clientes registrados</h2>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-sm">
+                  <thead className="border-b border-slate-200 text-xs uppercase text-slate-500">
+                    <tr>
+                      <th className="py-2 pr-4">Ref</th>
+                      <th className="py-2 pr-4">Nombre</th>
+                      <th className="py-2 pr-4">Correo</th>
+                      <th className="py-2 pr-4">Negocio</th>
+                      <th className="py-2">Estado</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {customers.map((c) => (
+                      <tr key={c.id}>
+                        <td className="py-3 pr-4 font-mono text-xs">{c.customer_ref}</td>
+                        <td className="py-3 pr-4 font-medium">{c.full_name}</td>
+                        <td className="py-3 pr-4 text-slate-600">{c.email}</td>
+                        <td className="py-3 pr-4 text-slate-600">{c.business_name || "-"}</td>
+                        <td className="py-3">
+                          <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-semibold text-emerald-800">
+                            {c.status}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {tab === "pedidos" && (
+            <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+              <h2 className="text-lg font-bold text-slate-900 mb-4">Todos los pedidos</h2>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-sm">
+                  <thead className="border-b border-slate-200 text-xs uppercase text-slate-500">
+                    <tr>
+                      <th className="py-2 pr-4">Referencia</th>
+                      <th className="py-2 pr-4">Subdominio</th>
+                      <th className="py-2 pr-4">Monto</th>
+                      <th className="py-2">Estado</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {orders.map((o) => (
+                      <tr key={o.id}>
+                        <td className="py-3 pr-4 font-mono text-xs font-semibold">{o.order_ref}</td>
+                        <td className="py-3 pr-4 font-mono text-xs text-indigo-700">
+                          {o.subdomain_fqdn}
+                        </td>
+                        <td className="py-3 pr-4 font-semibold">
+                          {o.currency} {o.total_amount}
+                        </td>
+                        <td className="py-3">
+                          <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold">
+                            {o.status}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {tab === "pagos" && (
+            <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-4">
+              <div>
+                <h2 className="text-lg font-bold text-slate-900">Pagos y Reembolsos (PAY SOFIA)</h2>
+                <p className="text-xs text-slate-500">
+                  Sincroniza contra GET /v1/payment-orders/&#123;id&#125; o solicita reembolsos
+                  autorizados (parciales o totales) sin eliminar datos del cliente.
+                </p>
+              </div>
+              {payments.length === 0 ? (
+                <p className="text-sm text-slate-500">No hay pagos registrados todavía.</p>
+              ) : (
+                <div className="space-y-4">
+                  {payments.map((p) => (
+                    <div
+                      key={p.id}
+                      className="rounded-xl border border-slate-200 p-4 space-y-3 text-sm"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <span className="font-mono text-xs font-bold text-slate-900">
+                            {p.consumer_order_ref}
+                          </span>
+                          <span className="ml-2 font-mono text-xs text-slate-500">
+                            PAY SOFIA: {p.pay_sofia_order_id}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <span className="rounded-full bg-slate-100 px-2.5 py-0.5 font-mono text-xs font-semibold">
+                            {p.provider_status}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleAdminSyncPayment(p.id)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2.5 py-1 text-xs font-semibold hover:bg-slate-50"
+                          >
+                            <RefreshCw className="h-3 w-3" />
+                            Sincronizar
+                          </button>
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap gap-6 text-xs text-slate-600">
+                        <span>
+                          Monto: <strong>{p.currency} {p.amount}</strong>
+                        </span>
+                        <span>
+                          Reembolsado: <strong>{p.currency} {p.amount_refunded}</strong>
+                        </span>
+                        <span>Transacciones: {p.transactions.length}</span>
+                      </div>
+                      {p.provider_status === "approved" && (
+                        <div className="flex flex-col sm:flex-row gap-2 pt-2 border-t border-slate-100">
+                          <input
+                            type="text"
+                            placeholder="Monto opcional (vacío = total)"
+                            value={refundAmount[p.id] || ""}
+                            onChange={(e) =>
+                              setRefundAmount((prev) => ({ ...prev, [p.id]: e.target.value }))
+                            }
+                            className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs sm:w-48"
+                          />
+                          <input
+                            type="text"
+                            placeholder="Motivo obligatorio (3-200 caracteres)"
+                            value={refundReason[p.id] || ""}
+                            onChange={(e) =>
+                              setRefundReason((prev) => ({ ...prev, [p.id]: e.target.value }))
+                            }
+                            className="flex-1 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => handleAdminRefund(p)}
+                            className="rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-700"
+                          >
+                            Reembolsar
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {tab === "aprovisionamiento" && (
+            <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-4">
+              <h2 className="text-lg font-bold text-slate-900">Trabajos de Aprovisionamiento (VPS 2)</h2>
+              {jobs.length === 0 ? (
+                <p className="text-sm text-slate-500">No hay trabajos de aprovisionamiento en cola.</p>
+              ) : (
+                <div className="space-y-4">
+                  {jobs.map((job) => (
+                    <div key={job.id} className="rounded-xl border border-slate-200 p-4 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-mono text-xs font-bold">
+                          Job {job.id.slice(0, 8)} • Estado: {job.status} • Intentos: {job.attempts}
+                        </span>
+                        {job.status !== "COMPLETED" && (
+                          <button
+                            type="button"
+                            onClick={() => handleRunProvisioningJob(job.id)}
+                            className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
+                          >
+                            <Play className="h-3.5 w-3.5" />
+                            Ejecutar / Reintentar
+                          </button>
+                        )}
+                      </div>
+                      {job.error_summary && (
+                        <p className="text-xs text-rose-700">{job.error_summary}</p>
+                      )}
+                      <div className="flex flex-wrap gap-1.5">
+                        {job.steps.map((s) => (
+                          <span
+                            key={s.id}
+                            className={`rounded-md px-2 py-0.5 text-[11px] font-medium ${
+                              s.status === "COMPLETED"
+                                ? "bg-emerald-50 text-emerald-700"
+                                : s.status === "FAILED"
+                                  ? "bg-rose-50 text-rose-700"
+                                  : "bg-slate-100 text-slate-600"
+                            }`}
+                          >
+                            {s.step_order}. {s.step_name} ({s.status})
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {tab === "infra" && (
+            <div className="grid gap-4 sm:grid-cols-2">
+              {servers.map((srv) => (
+                <div
+                  key={srv.id}
+                  className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-3"
+                >
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <h3 className="font-bold text-slate-900">{srv.name}</h3>
+                      <p className="font-mono text-[11px] text-slate-500">
+                        {srv.code} • {srv.hostname}
+                      </p>
+                    </div>
+                    <span
+                      className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-bold ${
+                        srv.health_status === "HEALTHY"
+                          ? "bg-emerald-100 text-emerald-800"
+                          : srv.health_status === "CRITICAL"
+                            ? "bg-rose-100 text-rose-800"
+                            : "bg-amber-100 text-amber-800"
+                      }`}
+                    >
+                      <Activity className="h-3.5 w-3.5" />
+                      {srv.health_status}
+                    </span>
+                  </div>
+
+                  <div className="text-xs text-slate-600 space-y-1 font-mono">
+                    <p>IP Pública: {srv.public_ipv4}</p>
+                    <p>IP Salida Correo: {srv.mail_outbound_ipv4 || "Compartida (MVP)"}</p>
+                    <p>WireGuard Privada: {srv.wg_ipv4 || "-"}</p>
+                  </div>
+
+                  {srv.capacity_meta && (
+                    <div className="grid grid-cols-3 gap-2 pt-2 border-t border-slate-100 text-center text-xs">
+                      <div className="rounded-lg bg-slate-50 p-2">
+                        <p className="text-slate-500">CPU</p>
+                        <p className="font-bold">{srv.capacity_meta.cpu_pct ?? "-"}%</p>
+                      </div>
+                      <div className="rounded-lg bg-slate-50 p-2">
+                        <p className="text-slate-500">RAM</p>
+                        <p className="font-bold">{srv.capacity_meta.ram_pct ?? "-"}%</p>
+                      </div>
+                      <div className="rounded-lg bg-slate-50 p-2">
+                        <p className="text-slate-500">Disco</p>
+                        <p className="font-bold">{srv.capacity_meta.disk_pct ?? "-"}%</p>
+                      </div>
+                    </div>
+                  )}
+
+                  {srv.alerts.length > 0 && (
+                    <div className="space-y-1.5 pt-2">
+                      {srv.alerts.map((al, i) => (
+                        <div
+                          key={i}
+                          className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${
+                            al.severity === "CRITICAL"
+                              ? "bg-rose-50 text-rose-800 border border-rose-200"
+                              : "bg-amber-50 text-amber-800 border border-amber-200"
+                          }`}
+                        >
+                          [{al.severity}] {al.message}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+
+          {tab === "backups" && (
+            <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+              <h2 className="text-lg font-bold text-slate-900 mb-4">Historial de Backups Cifrados</h2>
+              {backups.length === 0 ? (
+                <p className="text-sm text-slate-500">
+                  Aún no hay backups registrados. Usa infrastructure/backups/backup_vps1.sh y
+                  backup_vps2.sh en producción.
+                </p>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="border-b border-slate-200 uppercase text-slate-500">
+                      <tr>
+                        <th className="py-2 pr-4">Tipo</th>
+                        <th className="py-2 pr-4">Ruta</th>
+                        <th className="py-2 pr-4">Tamaño</th>
+                        <th className="py-2 pr-4">SHA-256</th>
+                        <th className="py-2">Estado</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {backups.map((b) => (
+                        <tr key={b.id}>
+                          <td className="py-2.5 pr-4 font-semibold">{b.target_type}</td>
+                          <td className="py-2.5 pr-4 font-mono">{b.storage_path}</td>
+                          <td className="py-2.5 pr-4">{b.size_bytes} B</td>
+                          <td className="py-2.5 pr-4 font-mono">
+                            {b.checksum_sha256 ? `${b.checksum_sha256.slice(0, 12)}…` : "-"}
+                          </td>
+                          <td className="py-2.5">{b.status}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          )}
+
+          {tab === "auditoria" && (
+            <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+              <h2 className="text-lg font-bold text-slate-900 mb-4">Bitácora de Auditoría</h2>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-slate-200 uppercase text-slate-500">
+                    <tr>
+                      <th className="py-2 pr-4">Fecha</th>
+                      <th className="py-2 pr-4">Acción</th>
+                      <th className="py-2 pr-4">Recurso</th>
+                      <th className="py-2 pr-4">Rol</th>
+                      <th className="py-2">IP</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {auditLogs.map((l) => (
+                      <tr key={l.id}>
+                        <td className="py-2 pr-4 text-slate-500">
+                          {new Date(l.created_at).toLocaleString("es-PE")}
+                        </td>
+                        <td className="py-2 pr-4 font-mono font-semibold text-indigo-700">
+                          {l.action}
+                        </td>
+                        <td className="py-2 pr-4">{l.resource_type}</td>
+                        <td className="py-2 pr-4">{l.actor_role || "SYSTEM"}</td>
+                        <td className="py-2 font-mono text-slate-500">{l.actor_ip || "-"}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </main>
+      </div>
+    </div>
+  );
+}

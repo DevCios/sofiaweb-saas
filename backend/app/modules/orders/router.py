@@ -1,0 +1,310 @@
+from datetime import timedelta
+import secrets
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
+
+from app.api.deps import (
+    get_client_ip,
+    get_current_customer,
+    get_current_user,
+    require_roles,
+)
+from app.core.config import settings
+from app.core.enums import (
+    ORDER_ALLOWED_TRANSITIONS,
+    OrderStatus,
+    ReservationStatus,
+    SubdomainStatus,
+    UserRole,
+)
+from app.db.base import utc_now
+from app.db.session import get_db
+from app.models.operations import AuditLog
+from app.models.order import Order, OrderItem
+from app.models.plan import Plan
+from app.models.subdomain import Subdomain, SubdomainReservation
+from app.models.user import Customer, User
+from app.modules.audit.service import record_audit
+from app.modules.orders.schemas import AdminDashboardOut, OrderCreateRequest, OrderOut
+from app.modules.subdomains.service import (
+    expire_stale_reservations,
+    validate_active_reservation_for_customer,
+)
+
+router = APIRouter(tags=["Pedidos"])
+
+
+def _generate_order_ref() -> str:
+    return f"GON-ORD-{secrets.token_hex(4).upper()}"
+
+
+@router.post("/orders", response_model=OrderOut, status_code=status.HTTP_201_CREATED)
+async def create_order(
+    payload: OrderCreateRequest,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    customer: Customer = Depends(get_current_customer),
+    db: AsyncSession = Depends(get_db),
+) -> OrderOut:
+    # 1. Validate active temporary subdomain reservation
+    reservation = await validate_active_reservation_for_customer(
+        db, payload.reservation_token, customer
+    )
+
+    # 2. Validate active plan + load features for immutable snapshot
+    plan_stmt = (
+        select(Plan)
+        .options(selectinload(Plan.features))
+        .where(Plan.id == payload.plan_id, Plan.is_active.is_(True), Plan.deleted_at.is_(None))
+    )
+    plan = (await db.execute(plan_stmt)).scalar_one_or_none()
+    if not plan:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="El plan seleccionado no existe o no está disponible.",
+        )
+
+    now = utc_now()
+    order_expires_at = now + timedelta(minutes=settings.ORDER_EXPIRES_MINUTES)
+
+    order = Order(
+        order_ref=_generate_order_ref(),
+        customer_id=customer.id,
+        subdomain_fqdn=reservation.fqdn,
+        status=OrderStatus.PENDING_PAYMENT,
+        currency=plan.currency,
+        subtotal_amount=plan.price_pen,
+        total_amount=plan.price_pen,
+        expires_at=order_expires_at,
+        notes=payload.notes,
+    )
+    snapshot = {
+        "code": plan.code,
+        "name": plan.name,
+        "plan_type": plan.plan_type.value,
+        "billing_cycle": plan.billing_cycle.value,
+        "price_pen": str(plan.price_pen),
+        "includes_hosting": plan.includes_hosting,
+        "includes_email": plan.includes_email,
+        "features": [
+            {
+                "key": f.feature_key,
+                "label": f.label,
+                "value_int": f.value_int,
+                "value_str": f.value_str,
+                "value_bool": f.value_bool,
+            }
+            for f in plan.features
+        ],
+    }
+    order.items.append(
+        OrderItem(
+            plan_id=plan.id,
+            plan_code=plan.code,
+            plan_name=plan.name,
+            service_type=plan.plan_type.value,
+            quantity=1,
+            unit_price=plan.price_pen,
+            total_price=plan.price_pen,
+            plan_snapshot=snapshot,
+        )
+    )
+    db.add(order)
+    await db.flush()
+
+    # Bind reservation to customer & order and hold it until payment order expiry
+    reservation.customer_id = customer.id
+    reservation.order_id = order.id
+    reservation.expires_at = order_expires_at
+
+    await record_audit(
+        db,
+        action="order.create",
+        resource_type="order",
+        resource_id=order.id,
+        actor=current_user,
+        actor_ip=get_client_ip(request),
+        after_state={
+            "order_ref": order.order_ref,
+            "subdomain_fqdn": order.subdomain_fqdn,
+            "plan_code": plan.code,
+            "total_amount": str(order.total_amount),
+            "status": order.status.value,
+        },
+    )
+    await db.commit()
+
+    stmt = select(Order).options(selectinload(Order.items)).where(Order.id == order.id)
+    created = (await db.execute(stmt)).scalar_one()
+    return OrderOut.model_validate(created)
+
+
+@router.get("/orders", response_model=list[OrderOut])
+async def list_my_orders(
+    customer: Customer = Depends(get_current_customer),
+    db: AsyncSession = Depends(get_db),
+) -> list[OrderOut]:
+    stmt = (
+        select(Order)
+        .options(selectinload(Order.items))
+        .where(Order.customer_id == customer.id, Order.deleted_at.is_(None))
+        .order_by(Order.created_at.desc())
+    )
+    orders = (await db.execute(stmt)).scalars().all()
+    return [OrderOut.model_validate(o) for o in orders]
+
+
+@router.get("/orders/{order_id}", response_model=OrderOut)
+async def get_my_order(
+    order_id: UUID,
+    customer: Customer = Depends(get_current_customer),
+    db: AsyncSession = Depends(get_db),
+) -> OrderOut:
+    # Anti-IDOR: strictly filter by authenticated customer_id
+    stmt = (
+        select(Order)
+        .options(selectinload(Order.items))
+        .where(
+            Order.id == order_id,
+            Order.customer_id == customer.id,
+            Order.deleted_at.is_(None),
+        )
+    )
+    order = (await db.execute(stmt)).scalar_one_or_none()
+    if not order:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Pedido no encontrado.")
+    return OrderOut.model_validate(order)
+
+
+@router.post("/orders/{order_id}/cancel", response_model=OrderOut)
+async def cancel_my_order(
+    order_id: UUID,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    customer: Customer = Depends(get_current_customer),
+    db: AsyncSession = Depends(get_db),
+) -> OrderOut:
+    stmt = (
+        select(Order)
+        .options(selectinload(Order.items))
+        .where(
+            Order.id == order_id,
+            Order.customer_id == customer.id,
+            Order.deleted_at.is_(None),
+        )
+    )
+    order = (await db.execute(stmt)).scalar_one_or_none()
+    if not order:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Pedido no encontrado.")
+
+    if OrderStatus.CANCELLED not in ORDER_ALLOWED_TRANSITIONS.get(order.status, set()):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"No se puede cancelar un pedido en estado {order.status.value}.",
+        )
+
+    previous_status = order.status.value
+    now = utc_now()
+    order.status = OrderStatus.CANCELLED
+    order.cancelled_at = now
+
+    # Release linked active reservation so the subdomain returns to the pool
+    res_stmt = select(SubdomainReservation).where(
+        SubdomainReservation.order_id == order.id,
+        SubdomainReservation.status == ReservationStatus.ACTIVE,
+    )
+    reservation = (await db.execute(res_stmt)).scalar_one_or_none()
+    if reservation:
+        reservation.status = ReservationStatus.RELEASED
+        reservation.released_at = now
+
+    await record_audit(
+        db,
+        action="order.cancel",
+        resource_type="order",
+        resource_id=order.id,
+        actor=current_user,
+        actor_ip=get_client_ip(request),
+        before_state={"status": previous_status},
+        after_state={"status": OrderStatus.CANCELLED.value},
+    )
+    await db.commit()
+    refreshed = (
+        await db.execute(select(Order).options(selectinload(Order.items)).where(Order.id == order.id))
+    ).scalar_one()
+    return OrderOut.model_validate(refreshed)
+
+
+@router.get("/admin/orders", response_model=list[OrderOut])
+async def admin_list_orders(
+    status_filter: OrderStatus | None = None,
+    _admin: User = Depends(require_roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.SUPPORT)),
+    db: AsyncSession = Depends(get_db),
+) -> list[OrderOut]:
+    stmt = (
+        select(Order)
+        .options(selectinload(Order.items))
+        .where(Order.deleted_at.is_(None))
+        .order_by(Order.created_at.desc())
+    )
+    if status_filter is not None:
+        stmt = stmt.where(Order.status == status_filter)
+    orders = (await db.execute(stmt)).scalars().all()
+    return [OrderOut.model_validate(o) for o in orders]
+
+
+@router.get("/admin/dashboard", response_model=AdminDashboardOut)
+async def admin_dashboard(
+    _admin: User = Depends(require_roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.SUPPORT)),
+    db: AsyncSession = Depends(get_db),
+) -> AdminDashboardOut:
+    await expire_stale_reservations(db)
+    await db.commit()
+
+    total_customers = (
+        await db.execute(select(func.count(Customer.id)).where(Customer.deleted_at.is_(None)))
+    ).scalar_one()
+    active_plans = (
+        await db.execute(
+            select(func.count(Plan.id)).where(Plan.is_active.is_(True), Plan.deleted_at.is_(None))
+        )
+    ).scalar_one()
+    total_orders = (
+        await db.execute(select(func.count(Order.id)).where(Order.deleted_at.is_(None)))
+    ).scalar_one()
+    pending_orders = (
+        await db.execute(
+            select(func.count(Order.id)).where(
+                Order.status == OrderStatus.PENDING_PAYMENT, Order.deleted_at.is_(None)
+            )
+        )
+    ).scalar_one()
+    active_subdomains = (
+        await db.execute(
+            select(func.count(Subdomain.id)).where(
+                Subdomain.status == SubdomainStatus.ACTIVE, Subdomain.deleted_at.is_(None)
+            )
+        )
+    ).scalar_one()
+    active_reservations = (
+        await db.execute(
+            select(func.count(SubdomainReservation.id)).where(
+                SubdomainReservation.status == ReservationStatus.ACTIVE
+            )
+        )
+    ).scalar_one()
+    recent_audit_count = (await db.execute(select(func.count(AuditLog.id)))).scalar_one()
+
+    return AdminDashboardOut(
+        total_customers=int(total_customers),
+        active_plans=int(active_plans),
+        total_orders=int(total_orders),
+        pending_payment_orders=int(pending_orders),
+        active_subdomains=int(active_subdomains),
+        active_reservations=int(active_reservations),
+        recent_audit_count=int(recent_audit_count),
+    )

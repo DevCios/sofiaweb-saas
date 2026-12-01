@@ -1,0 +1,289 @@
+import type {
+  AdminCustomer,
+  AdminDashboard,
+  AdminRefundResponse,
+  AuditLogItem,
+  BackupItem,
+  CheckoutDraft,
+  CustomerServicesOverview,
+  CustomerSummary,
+  MySubdomainsResponse,
+  Order,
+  OrderPaymentStatus,
+  Payment,
+  Plan,
+  ProvisioningJob,
+  ServerItem,
+  SubdomainCheckResponse,
+  SubdomainReservation,
+  TokenResponse,
+  UserOut,
+  WizardCatalog,
+  WizardState,
+} from "@/types/api";
+
+const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api/v1";
+
+const ACCESS_TOKEN_KEY = "gonpe_access_token";
+const REFRESH_TOKEN_KEY = "gonpe_refresh_token";
+const USER_KEY = "gonpe_user";
+const CHECKOUT_DRAFT_KEY = "gonpe_checkout_draft";
+
+export function saveSession(data: TokenResponse): void {
+  if (typeof window === "undefined") return;
+  localStorage.setItem(ACCESS_TOKEN_KEY, data.access_token);
+  localStorage.setItem(REFRESH_TOKEN_KEY, data.refresh_token);
+  localStorage.setItem(USER_KEY, JSON.stringify(data.user));
+}
+
+export function clearSession(): void {
+  if (typeof window === "undefined") return;
+  localStorage.removeItem(ACCESS_TOKEN_KEY);
+  localStorage.removeItem(REFRESH_TOKEN_KEY);
+  localStorage.removeItem(USER_KEY);
+}
+
+export function getAccessToken(): string | null {
+  if (typeof window === "undefined") return null;
+  return localStorage.getItem(ACCESS_TOKEN_KEY);
+}
+
+export function getStoredUser(): UserOut | null {
+  if (typeof window === "undefined") return null;
+  const raw = localStorage.getItem(USER_KEY);
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw) as UserOut;
+  } catch {
+    return null;
+  }
+}
+
+export function saveCheckoutDraft(draft: CheckoutDraft): void {
+  if (typeof window === "undefined") return;
+  localStorage.setItem(CHECKOUT_DRAFT_KEY, JSON.stringify(draft));
+}
+
+export function getCheckoutDraft(): CheckoutDraft | null {
+  if (typeof window === "undefined") return null;
+  const raw = localStorage.getItem(CHECKOUT_DRAFT_KEY);
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw) as CheckoutDraft;
+  } catch {
+    return null;
+  }
+}
+
+export function clearCheckoutDraft(): void {
+  if (typeof window === "undefined") return;
+  localStorage.removeItem(CHECKOUT_DRAFT_KEY);
+}
+
+async function apiRequest<T>(
+  path: string,
+  options: RequestInit = {},
+  auth = false
+): Promise<T> {
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    ...(options.headers as Record<string, string> | undefined),
+  };
+
+  if (auth) {
+    const token = getAccessToken();
+    if (token) {
+      headers["Authorization"] = `Bearer ${token}`;
+    }
+  }
+
+  const res = await fetch(`${API_BASE}${path}`, {
+    ...options,
+    headers,
+    cache: "no-store",
+  });
+
+  if (!res.ok) {
+    let message = `Error ${res.status}`;
+    try {
+      const errBody = await res.json();
+      if (typeof errBody?.detail === "string") {
+        message = errBody.detail;
+      } else if (Array.isArray(errBody?.detail) && errBody.detail[0]?.msg) {
+        message = errBody.detail[0].msg;
+      }
+    } catch {
+      // ignore non-json error bodies
+    }
+    throw new Error(message);
+  }
+
+  if (res.status === 204) {
+    return undefined as T;
+  }
+  return (await res.json()) as T;
+}
+
+export const api = {
+  // Public
+  listPlans: () => apiRequest<Plan[]>("/plans"),
+  checkSubdomain: (subdomain: string) =>
+    apiRequest<SubdomainCheckResponse>("/subdomains/check", {
+      method: "POST",
+      body: JSON.stringify({ subdomain }),
+    }),
+  reserveSubdomain: (subdomain: string) =>
+    apiRequest<SubdomainReservation>(
+      "/subdomains/reserve",
+      {
+        method: "POST",
+        body: JSON.stringify({ subdomain }),
+      },
+      Boolean(getAccessToken())
+    ),
+
+  // Auth
+  register: (payload: {
+    email: string;
+    password: string;
+    full_name: string;
+    business_name?: string;
+    phone?: string;
+  }) =>
+    apiRequest<TokenResponse>("/auth/register", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  login: (payload: { email: string; password: string }) =>
+    apiRequest<TokenResponse>("/auth/login", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  me: () => apiRequest<UserOut>("/auth/me", {}, true),
+
+  // Customer
+  updateProfile: (payload: {
+    business_name?: string;
+    phone?: string;
+    document_type?: string;
+    document_number?: string;
+    address?: string;
+  }) =>
+    apiRequest<CustomerSummary>(
+      "/customers/me",
+      {
+        method: "PATCH",
+        body: JSON.stringify(payload),
+      },
+      true
+    ),
+  mySubdomains: () => apiRequest<MySubdomainsResponse>("/subdomains/me", {}, true),
+  createOrder: (payload: { plan_id: string; reservation_token: string; notes?: string }) =>
+    apiRequest<Order>(
+      "/orders",
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+      true
+    ),
+  myOrders: () => apiRequest<Order[]>("/orders", {}, true),
+  cancelOrder: (orderId: string) =>
+    apiRequest<Order>(`/orders/${orderId}/cancel`, { method: "POST" }, true),
+
+  // Payments (PAY SOFIA)
+  payOrder: (orderId: string) =>
+    apiRequest<OrderPaymentStatus>(`/orders/${orderId}/pay`, { method: "POST" }, true),
+  verifyOrderPaymentStatus: (orderId: string) =>
+    apiRequest<OrderPaymentStatus>(`/orders/${orderId}/payment-status`, {}, true),
+  retryOrderPayment: (orderId: string) =>
+    apiRequest<OrderPaymentStatus>(`/orders/${orderId}/payment-attempts`, { method: "POST" }, true),
+  cancelOrderPayment: (orderId: string) =>
+    apiRequest<OrderPaymentStatus>(`/orders/${orderId}/payment-cancel`, { method: "POST" }, true),
+  myPayments: () => apiRequest<Payment[]>("/payments/me", {}, true),
+
+  // Wizard (Post-Payment)
+  wizardCatalog: () => apiRequest<WizardCatalog>("/wizard/catalog"),
+  getWizard: (orderId: string) => apiRequest<WizardState>(`/orders/${orderId}/wizard`, {}, true),
+  saveWizardWordPress: (orderId: string, payload: Record<string, unknown>) =>
+    apiRequest<WizardState>(
+      `/orders/${orderId}/wizard/wordpress`,
+      {
+        method: "PUT",
+        body: JSON.stringify(payload),
+      },
+      true
+    ),
+  saveWizardEmail: (orderId: string, payload: Record<string, unknown>) =>
+    apiRequest<WizardState>(
+      `/orders/${orderId}/wizard/email`,
+      {
+        method: "PUT",
+        body: JSON.stringify(payload),
+      },
+      true
+    ),
+  confirmWizard: (orderId: string, confirmInstallation: boolean) =>
+    apiRequest<WizardState>(
+      `/orders/${orderId}/wizard/confirm`,
+      {
+        method: "POST",
+        body: JSON.stringify({ confirm_installation: confirmInstallation }),
+      },
+      true
+    ),
+
+  // Services & Provisioning
+  myServices: () => apiRequest<CustomerServicesOverview>("/services/me", {}, true),
+  changeMailboxPassword: (mailboxId: string, newPassword: string) =>
+    apiRequest<{ status: string; email_address: string }>(
+      `/mailboxes/${mailboxId}/password`,
+      {
+        method: "POST",
+        body: JSON.stringify({ new_password: newPassword }),
+      },
+      true
+    ),
+  adminProvisioningJobs: () => apiRequest<ProvisioningJob[]>("/admin/provisioning-jobs", {}, true),
+  adminRunProvisioningJob: (jobId: string) =>
+    apiRequest<ProvisioningJob>(`/admin/provisioning-jobs/${jobId}/run`, { method: "POST" }, true),
+  adminServers: () => apiRequest<ServerItem[]>("/admin/servers", {}, true),
+  adminBackups: () => apiRequest<BackupItem[]>("/admin/backups", {}, true),
+  adminAuditLogs: () => apiRequest<AuditLogItem[]>("/admin/audit-logs?limit=50", {}, true),
+
+  // Admin
+  adminDashboard: () => apiRequest<AdminDashboard>("/admin/dashboard", {}, true),
+  adminPlans: () => apiRequest<Plan[]>("/admin/plans", {}, true),
+  adminUpdatePlan: (
+    planId: string,
+    payload: Partial<{
+      name: string;
+      tagline: string;
+      price_pen: string;
+      is_active: boolean;
+      is_featured: boolean;
+    }>
+  ) =>
+    apiRequest<Plan>(
+      `/admin/plans/${planId}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify(payload),
+      },
+      true
+    ),
+  adminCustomers: () => apiRequest<AdminCustomer[]>("/admin/customers", {}, true),
+  adminOrders: () => apiRequest<Order[]>("/admin/orders", {}, true),
+  adminPayments: () => apiRequest<Payment[]>("/admin/payments", {}, true),
+  adminSyncPayment: (paymentId: string) =>
+    apiRequest<OrderPaymentStatus>(`/admin/payments/${paymentId}/sync`, { method: "POST" }, true),
+  adminRefundPayment: (paymentId: string, payload: { amount?: string; reason: string }) =>
+    apiRequest<AdminRefundResponse>(
+      `/admin/payments/${paymentId}/refund`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+      true
+    ),
+};
