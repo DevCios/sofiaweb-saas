@@ -101,6 +101,25 @@ class BackupTargetType(str, Enum):
     MAILU = "MAILU"
 
 
+class WpComponentType(str, Enum):
+    CORE = "CORE"
+    PLUGIN = "PLUGIN"
+    MU_PLUGIN = "MU_PLUGIN"
+
+
+class WpReleaseChannel(str, Enum):
+    CANARY = "canary"
+    STABLE = "stable"
+
+
+class WpRolloutStatus(str, Enum):
+    PENDING = "PENDING"
+    RUNNING = "RUNNING"
+    COMPLETED = "COMPLETED"
+    FAILED = "FAILED"
+    ROLLED_BACK = "ROLLED_BACK"
+
+
 # Valid state transitions for Orders (Commercial State Machine)
 ORDER_ALLOWED_TRANSITIONS: dict[OrderStatus, set[OrderStatus]] = {
     OrderStatus.DRAFT: {OrderStatus.PENDING_PAYMENT, OrderStatus.CANCELLED},

@@ -20,6 +20,7 @@ from app.models.service import (
 )
 from app.models.subdomain import ReservedSubdomain, Subdomain, SubdomainReservation
 from app.models.user import Customer, User
+from app.models.wordpress_release import WpReleaseArtifact, WpRolloutJob
 
 __all__ = [
     "User",
@@ -47,4 +48,6 @@ __all__ = [
     "ProvisioningJobStep",
     "Backup",
     "AuditLog",
+    "WpReleaseArtifact",
+    "WpRolloutJob",
 ]

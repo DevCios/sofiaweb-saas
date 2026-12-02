@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import {
   Activity,
+  Blocks,
   CreditCard,
   Database,
   FileText,
@@ -12,8 +13,10 @@ import {
   Play,
   Receipt,
   RefreshCw,
+  RotateCcw,
   Save,
   Server,
+  UploadCloud,
   Users,
   Wrench,
 } from "lucide-react";
@@ -30,6 +33,10 @@ import type {
   Plan,
   ProvisioningJob,
   ServerItem,
+  WpComponentType,
+  WpReleaseChannel,
+  WpReleasesOverview,
+  WpTenantItem,
 } from "@/types/api";
 
 type AdminTab =
@@ -39,6 +46,7 @@ type AdminTab =
   | "pedidos"
   | "pagos"
   | "aprovisionamiento"
+  | "wordpress"
   | "infra"
   | "backups"
   | "auditoria";
@@ -55,6 +63,15 @@ export default function AdminPanelPage() {
   const [servers, setServers] = useState<ServerItem[]>([]);
   const [backups, setBackups] = useState<BackupItem[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLogItem[]>([]);
+  const [wpOverview, setWpOverview] = useState<WpReleasesOverview | null>(null);
+  const [wpTenants, setWpTenants] = useState<WpTenantItem[]>([]);
+  const [newCoreVersion, setNewCoreVersion] = useState("");
+  const [newCoreNotes, setNewCoreNotes] = useState("");
+  const [newPluginSlug, setNewPluginSlug] = useState("");
+  const [newPluginName, setNewPluginName] = useState("");
+  const [newPluginVersion, setNewPluginVersion] = useState("");
+  const [newPluginMandatory, setNewPluginMandatory] = useState(false);
+  const [selectedVersions, setSelectedVersions] = useState<Record<string, string>>({});
   const [refundReason, setRefundReason] = useState<Record<string, string>>({});
   const [refundAmount, setRefundAmount] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
@@ -64,7 +81,7 @@ export default function AdminPanelPage() {
 
   const loadAdminData = async () => {
     try {
-      const [dash, p, c, o, pays, provJobs, srvs, bks, logs] = await Promise.all([
+      const [dash, p, c, o, pays, provJobs, srvs, bks, logs, wpOv, wpT] = await Promise.all([
         api.adminDashboard(),
         api.adminPlans(),
         api.adminCustomers(),
@@ -74,6 +91,8 @@ export default function AdminPanelPage() {
         api.adminServers(),
         api.adminBackups(),
         api.adminAuditLogs(),
+        api.adminWpOverview(),
+        api.adminWpTenants(),
       ]);
       setDashboard(dash);
       setPlans(p);
@@ -84,6 +103,18 @@ export default function AdminPanelPage() {
       setServers(srvs);
       setBackups(bks);
       setAuditLogs(logs);
+      setWpOverview(wpOv);
+      setWpTenants(wpT);
+      const vers: Record<string, string> = {};
+      if (wpOv.core && wpOv.core.available_versions.length > 0) {
+        vers["CORE:wordpress"] = wpOv.core.available_versions[0];
+      }
+      wpOv.plugins.forEach((pl) => {
+        if (pl.available_versions.length > 0) {
+          vers[`PLUGIN:${pl.slug}`] = pl.available_versions[0];
+        }
+      });
+      setSelectedVersions((prev) => ({ ...vers, ...prev }));
       const prices: Record<string, string> = {};
       const names: Record<string, string> = {};
       p.forEach((pl) => {
@@ -180,6 +211,108 @@ export default function AdminPanelPage() {
     }
   };
 
+  const handleStageCore = async () => {
+    if (!newCoreVersion.trim()) {
+      setNotice("Ingresa la versión de WordPress Core (ej. 6.8.0).");
+      return;
+    }
+    setNotice(null);
+    try {
+      await api.adminWpStageCore({
+        version: newCoreVersion.trim(),
+        notes: newCoreNotes.trim() || undefined,
+      });
+      setNotice(`WordPress Core ${newCoreVersion.trim()} preparado en VPS 2.`);
+      setNewCoreVersion("");
+      setNewCoreNotes("");
+      await loadAdminData();
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : "Error preparando versión de WordPress Core.");
+    }
+  };
+
+  const handleStagePlugin = async () => {
+    if (!newPluginSlug.trim() || !newPluginName.trim() || !newPluginVersion.trim()) {
+      setNotice("Completa slug, nombre y versión del plugin base.");
+      return;
+    }
+    setNotice(null);
+    try {
+      await api.adminWpStagePlugin({
+        slug: newPluginSlug.trim().toLowerCase(),
+        display_name: newPluginName.trim(),
+        version: newPluginVersion.trim(),
+        is_mandatory: newPluginMandatory,
+      });
+      setNotice(`Plugin base ${newPluginSlug.trim()}@${newPluginVersion.trim()} preparado en VPS 2.`);
+      setNewPluginSlug("");
+      setNewPluginName("");
+      setNewPluginVersion("");
+      setNewPluginMandatory(false);
+      await loadAdminData();
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : "Error preparando plugin base.");
+    }
+  };
+
+  const handlePromoteRelease = async (
+    componentType: WpComponentType,
+    slug: string,
+    channel: WpReleaseChannel,
+    activateOnTenants = false
+  ) => {
+    const version = selectedVersions[`${componentType}:${slug}`];
+    if (!version) {
+      setNotice("Selecciona una versión para desplegar.");
+      return;
+    }
+    setNotice(null);
+    try {
+      const job = await api.adminWpTriggerRollout({
+        component_type: componentType,
+        slug,
+        target_version: version,
+        channel,
+        activate_on_tenants: activateOnTenants,
+      });
+      setNotice(
+        `Rollout ${slug}@${version} en canal ${channel}: ${job.status} (${job.succeeded_tenants}/${job.total_tenants} tenants OK).`
+      );
+      await loadAdminData();
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : "Error ejecutando rollout.");
+    }
+  };
+
+  const handleRollback = async (rolloutId: string) => {
+    setNotice(null);
+    try {
+      const job = await api.adminWpRollback(rolloutId);
+      setNotice(
+        `Rollback completado: ${job.slug} restaurado a ${job.target_version} en canal ${job.channel}.`
+      );
+      await loadAdminData();
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : "Error ejecutando rollback.");
+    }
+  };
+
+  const handleToggleTenantChannel = async (tenant: WpTenantItem) => {
+    const nextChannel: WpReleaseChannel =
+      tenant.wp_release_channel === "canary" ? "stable" : "canary";
+    setNotice(null);
+    try {
+      await api.adminWpUpdateTenantChannel(tenant.hosting_id, {
+        channel: nextChannel,
+        sync_now: true,
+      });
+      setNotice(`Tenant ${tenant.subdomain_fqdn} movido al canal ${nextChannel}.`);
+      await loadAdminData();
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : "Error cambiando canal del tenant.");
+    }
+  };
+
   if (loading) {
     return (
       <div className="min-h-screen bg-slate-50">
@@ -207,6 +340,7 @@ export default function AdminPanelPage() {
               { key: "pedidos" as const, label: "Pedidos", icon: Receipt },
               { key: "pagos" as const, label: "Pagos & Reembolsos", icon: CreditCard },
               { key: "aprovisionamiento" as const, label: "Aprovisionamiento", icon: Wrench },
+              { key: "wordpress" as const, label: "WordPress & Plugins", icon: Blocks },
               { key: "infra" as const, label: "Servidores VPS 1 / 2", icon: Server },
               { key: "backups" as const, label: "Backups cifrados", icon: Database },
               { key: "auditoria" as const, label: "Auditoría y logs", icon: FileText },
@@ -531,6 +665,278 @@ export default function AdminPanelPage() {
                   ))}
                 </div>
               )}
+            </div>
+          )}
+
+          {tab === "wordpress" && wpOverview && (
+            <div className="space-y-6">
+              <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-lg font-bold text-slate-900">
+                      WordPress Core Compartido (Read-Only)
+                    </h2>
+                    <p className="text-xs text-slate-500">
+                      Actualiza WordPress Core de forma independiente a los plugins base. Canales:{" "}
+                      <strong>{wpOverview.canary_tenants_count} canary</strong> /{" "}
+                      <strong>{wpOverview.stable_tenants_count} stable</strong>.
+                    </p>
+                  </div>
+                  {wpOverview.core && (
+                    <div className="flex gap-2 text-xs font-mono">
+                      <span className="rounded-full bg-amber-50 border border-amber-200 px-2.5 py-1 text-amber-800">
+                        Canary: {wpOverview.core.canary_version || "-"}
+                      </span>
+                      <span className="rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-1 text-emerald-800">
+                        Stable: {wpOverview.core.stable_version || "-"}
+                      </span>
+                    </div>
+                  )}
+                </div>
+
+                <div className="grid gap-2 sm:grid-cols-3 pt-2 border-t border-slate-100">
+                  <input
+                    type="text"
+                    placeholder="Nueva versión Core (ej. 6.8.0)"
+                    value={newCoreVersion}
+                    onChange={(e) => setNewCoreVersion(e.target.value)}
+                    className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-mono"
+                  />
+                  <input
+                    type="text"
+                    placeholder="Notas opcionales (ej. Parche seguridad)"
+                    value={newCoreNotes}
+                    onChange={(e) => setNewCoreNotes(e.target.value)}
+                    className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleStageCore}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
+                  >
+                    <UploadCloud className="h-3.5 w-3.5" />
+                    Preparar Core en VPS 2
+                  </button>
+                </div>
+
+                {wpOverview.core && wpOverview.core.available_versions.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100">
+                    <select
+                      value={selectedVersions["CORE:wordpress"] || ""}
+                      onChange={(e) =>
+                        setSelectedVersions((prev) => ({
+                          ...prev,
+                          "CORE:wordpress": e.target.value,
+                        }))
+                      }
+                      className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-mono"
+                    >
+                      {wpOverview.core.available_versions.map((v) => (
+                        <option key={v} value={v}>
+                          WordPress {v}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => handlePromoteRelease("CORE", "wordpress", "canary")}
+                      className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-800 hover:bg-amber-100"
+                    >
+                      Promover a Canary
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handlePromoteRelease("CORE", "wordpress", "stable")}
+                      className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
+                    >
+                      Promover a Stable (Todos)
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-4">
+                <div>
+                  <h2 className="text-lg font-bold text-slate-900">
+                    Plugins Base Gestionados (Clientes conservan plugins propios)
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Instala o actualiza cada plugin base de forma independiente. Se enlazan en solo-lectura
+                    dentro de wp-content/plugins/ sin afectar los plugins instalados por cada cliente.
+                  </p>
+                </div>
+
+                <div className="grid gap-2 sm:grid-cols-5 pt-2 border-t border-slate-100">
+                  <input
+                    type="text"
+                    placeholder="Slug (ej. wordpress-seo)"
+                    value={newPluginSlug}
+                    onChange={(e) => setNewPluginSlug(e.target.value)}
+                    className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-mono"
+                  />
+                  <input
+                    type="text"
+                    placeholder="Nombre visible (ej. Yoast SEO)"
+                    value={newPluginName}
+                    onChange={(e) => setNewPluginName(e.target.value)}
+                    className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                  />
+                  <input
+                    type="text"
+                    placeholder="Versión (ej. 24.1.0)"
+                    value={newPluginVersion}
+                    onChange={(e) => setNewPluginVersion(e.target.value)}
+                    className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-mono"
+                  />
+                  <label className="inline-flex items-center gap-1.5 text-xs text-slate-600 px-2">
+                    <input
+                      type="checkbox"
+                      checked={newPluginMandatory}
+                      onChange={(e) => setNewPluginMandatory(e.target.checked)}
+                    />
+                    Obligatorio
+                  </label>
+                  <button
+                    type="button"
+                    onClick={handleStagePlugin}
+                    className="inline-flex items-center justify-center gap-1 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
+                  >
+                    <UploadCloud className="h-3.5 w-3.5" />
+                    Preparar Plugin
+                  </button>
+                </div>
+
+                <div className="space-y-3">
+                  {wpOverview.plugins.map((pl) => {
+                    const key = `PLUGIN:${pl.slug}`;
+                    return (
+                      <div
+                        key={pl.slug}
+                        className="flex flex-col gap-3 rounded-xl border border-slate-200 p-4 sm:flex-row sm:items-center sm:justify-between"
+                      >
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <span className="font-semibold text-sm text-slate-900">
+                              {pl.display_name}
+                            </span>
+                            <span className="font-mono text-[11px] text-slate-400">{pl.slug}</span>
+                            {pl.is_mandatory && (
+                              <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-700">
+                                Obligatorio
+                              </span>
+                            )}
+                          </div>
+                          <p className="mt-1 text-xs font-mono text-slate-500">
+                            Canary: {pl.canary_version || "-"} • Stable: {pl.stable_version || "-"}
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <select
+                            value={selectedVersions[key] || ""}
+                            onChange={(e) =>
+                              setSelectedVersions((prev) => ({ ...prev, [key]: e.target.value }))
+                            }
+                            className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-mono"
+                          >
+                            {pl.available_versions.map((v) => (
+                              <option key={v} value={v}>
+                                v{v}
+                              </option>
+                            ))}
+                          </select>
+                          <button
+                            type="button"
+                            onClick={() => handlePromoteRelease("PLUGIN", pl.slug, "canary", true)}
+                            className="rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-xs font-semibold text-amber-800 hover:bg-amber-100"
+                          >
+                            Canary
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handlePromoteRelease("PLUGIN", pl.slug, "stable", true)}
+                            className="rounded-lg bg-indigo-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
+                          >
+                            Stable
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="grid gap-6 lg:grid-cols-2">
+                <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-3">
+                  <h3 className="text-base font-bold text-slate-900">Tenants WordPress por Canal</h3>
+                  {wpTenants.length === 0 ? (
+                    <p className="text-xs text-slate-500">No hay sitios WordPress aprovisionados aún.</p>
+                  ) : (
+                    <div className="space-y-2">
+                      {wpTenants.map((t) => (
+                        <div
+                          key={t.hosting_id}
+                          className="flex items-center justify-between rounded-xl border border-slate-200 px-3 py-2 text-xs"
+                        >
+                          <div>
+                            <p className="font-mono font-semibold text-slate-900">
+                              {t.subdomain_fqdn}
+                            </p>
+                            <p className="text-slate-500">
+                              Core: {t.wp_core_version || "-"} • Estado: {t.status}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handleToggleTenantChannel(t)}
+                            className={`rounded-lg px-2.5 py-1 font-semibold ${
+                              t.wp_release_channel === "canary"
+                                ? "bg-amber-100 text-amber-800"
+                                : "bg-emerald-100 text-emerald-800"
+                            }`}
+                          >
+                            {t.wp_release_channel} (cambiar)
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-3">
+                  <h3 className="text-base font-bold text-slate-900">Historial de Rollouts</h3>
+                  {wpOverview.recent_rollouts.length === 0 ? (
+                    <p className="text-xs text-slate-500">Sin despliegues registrados todavía.</p>
+                  ) : (
+                    <div className="space-y-2">
+                      {wpOverview.recent_rollouts.map((r) => (
+                        <div
+                          key={r.id}
+                          className="flex items-center justify-between rounded-xl border border-slate-200 px-3 py-2 text-xs"
+                        >
+                          <div>
+                            <p className="font-mono font-semibold text-slate-900">
+                              [{r.component_type}] {r.slug} → v{r.target_version} ({r.channel})
+                            </p>
+                            <p className="text-slate-500">
+                              {r.status} • {r.succeeded_tenants}/{r.total_tenants} tenants OK
+                            </p>
+                          </div>
+                          {r.previous_version && r.status !== "ROLLED_BACK" && (
+                            <button
+                              type="button"
+                              onClick={() => handleRollback(r.id)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 font-semibold text-rose-700 hover:bg-rose-100"
+                            >
+                              <RotateCcw className="h-3 w-3" />
+                              Rollback a {r.previous_version}
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
             </div>
           )}
 

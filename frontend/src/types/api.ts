@@ -442,3 +442,51 @@ export interface AuditLogItem {
   resource_id: string | null;
   created_at: string;
 }
+
+export type WpComponentType = "CORE" | "PLUGIN" | "MU_PLUGIN";
+export type WpReleaseChannel = "canary" | "stable";
+
+export interface WpComponentSummary {
+  component_type: WpComponentType;
+  slug: string;
+  display_name: string;
+  is_mandatory: boolean;
+  canary_version: string | null;
+  stable_version: string | null;
+  available_versions: string[];
+}
+
+export interface WpRolloutJob {
+  id: string;
+  component_type: WpComponentType;
+  slug: string;
+  target_version: string;
+  previous_version: string | null;
+  channel: WpReleaseChannel;
+  status: string;
+  total_tenants: number;
+  succeeded_tenants: number;
+  failed_tenants: number;
+  details: Record<string, unknown> | null;
+  started_at: string | null;
+  finished_at: string | null;
+  created_at: string;
+}
+
+export interface WpReleasesOverview {
+  core: WpComponentSummary | null;
+  plugins: WpComponentSummary[];
+  canary_tenants_count: number;
+  stable_tenants_count: number;
+  recent_rollouts: WpRolloutJob[];
+}
+
+export interface WpTenantItem {
+  hosting_id: string;
+  subdomain_fqdn: string;
+  status: string;
+  wp_release_channel: string;
+  wp_core_version: string | null;
+  wp_shared_core: boolean;
+  wp_theme: string | null;
+}

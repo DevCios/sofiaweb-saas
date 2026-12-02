@@ -13,7 +13,7 @@ class WordPressClient:
     """Declarative WP-CLI orchestration client talking to VPS 2 restricted runner over WireGuard.
 
     Never executes arbitrary user shell strings; only sends structured JSON payloads
-    with allowlisted theme slugs.
+    with allowlisted theme slugs and strictly validated release identifiers.
     """
 
     def __init__(
@@ -33,6 +33,19 @@ class WordPressClient:
             "Content-Type": "application/json",
         }
 
+    async def _post(self, path: str, payload: dict[str, Any], *, timeout: float | None = None) -> dict[str, Any]:
+        async with httpx.AsyncClient(
+            base_url=self.config.base_url,
+            timeout=timeout or self.config.WP_RUNNER_TIMEOUT_SECONDS,
+            transport=self._transport,
+        ) as client:
+            resp = await client.post(path, headers=self._headers(), json=payload)
+            if resp.status_code not in (200, 201):
+                raise WordPressProvisionError(
+                    f"WP-CLI runner falló en {path}: HTTP {resp.status_code}"
+                )
+            return resp.json()
+
     async def install_wordpress(
         self,
         *,
@@ -45,6 +58,9 @@ class WordPressClient:
         admin_user: str,
         admin_password: str,
         admin_email: str,
+        use_shared_core: bool = True,
+        release_channel: str = "stable",
+        base_plugins: list[str] | None = None,
     ) -> dict[str, Any]:
         payload = {
             "domain_name": domain_name,
@@ -58,18 +74,11 @@ class WordPressClient:
             "admin_password": admin_password,
             "admin_email": admin_email,
             "locale": self.config.WP_DEFAULT_LOCALE,
+            "use_shared_core": use_shared_core,
+            "release_channel": release_channel,
+            "base_plugins": base_plugins or [],
         }
-        async with httpx.AsyncClient(
-            base_url=self.config.base_url,
-            timeout=self.config.WP_RUNNER_TIMEOUT_SECONDS,
-            transport=self._transport,
-        ) as client:
-            resp = await client.post("/wp/install", headers=self._headers(), json=payload)
-            if resp.status_code not in (200, 201):
-                raise WordPressProvisionError(
-                    f"WP-CLI install falló para {domain_name}: HTTP {resp.status_code}"
-                )
-            return resp.json()
+        return await self._post("/wp/install", payload)
 
     async def configure_wordpress(
         self,
@@ -105,36 +114,80 @@ class WordPressClient:
             if smtp_user
             else None,
         }
-        async with httpx.AsyncClient(
-            base_url=self.config.base_url,
-            timeout=self.config.WP_RUNNER_TIMEOUT_SECONDS,
-            transport=self._transport,
-        ) as client:
-            resp = await client.post("/wp/configure", headers=self._headers(), json=payload)
-            if resp.status_code != 200:
-                raise WordPressProvisionError(
-                    f"WP-CLI configure falló para {domain_name}: HTTP {resp.status_code}"
-                )
-            return resp.json()
+        return await self._post("/wp/configure", payload)
 
     async def verify_web_access(self, *, domain_name: str) -> dict[str, Any]:
-        async with httpx.AsyncClient(
-            base_url=self.config.base_url,
+        data = await self._post(
+            "/wp/verify",
+            {"domain_name": domain_name, "expected_https": True},
             timeout=20.0,
-            transport=self._transport,
-        ) as client:
-            resp = await client.post(
-                "/wp/verify",
-                headers=self._headers(),
-                json={"domain_name": domain_name, "expected_https": True},
+        )
+        if not data.get("ok"):
+            raise WordPressProvisionError(
+                f"Sitio {domain_name} no pasó verificación HTTP/HTTPS: {data.get('detail')}"
             )
-            if resp.status_code != 200:
-                raise WordPressProvisionError(
-                    f"Verificación web falló para {domain_name}: HTTP {resp.status_code}"
-                )
-            data = resp.json()
-            if not data.get("ok"):
-                raise WordPressProvisionError(
-                    f"Sitio {domain_name} no pasó verificación HTTP/HTTPS: {data.get('detail')}"
-                )
-            return data
+        return data
+
+    # --- ADR-009: Shared Core & Base Plugin Release Operations ---
+
+    async def stage_core_release(self, *, version: str, locale: str | None = None) -> dict[str, Any]:
+        return await self._post(
+            "/wp/releases/core/stage",
+            {"version": version, "locale": locale or self.config.WP_DEFAULT_LOCALE},
+        )
+
+    async def promote_core_release(self, *, version: str, channel: str) -> dict[str, Any]:
+        return await self._post(
+            "/wp/releases/core/promote",
+            {"version": version, "channel": channel},
+        )
+
+    async def stage_plugin_release(self, *, slug: str, version: str) -> dict[str, Any]:
+        return await self._post(
+            "/wp/releases/plugins/stage",
+            {"slug": slug, "version": version},
+        )
+
+    async def promote_plugin_release(self, *, slug: str, version: str, channel: str) -> dict[str, Any]:
+        return await self._post(
+            "/wp/releases/plugins/promote",
+            {"slug": slug, "version": version, "channel": channel},
+        )
+
+    async def sync_tenant_release(
+        self,
+        *,
+        domain_name: str,
+        system_user: str,
+        channel: str,
+        base_plugins: list[str],
+        activate_plugins: list[str] | None = None,
+        run_db_upgrade: bool = True,
+    ) -> dict[str, Any]:
+        return await self._post(
+            "/wp/tenants/sync",
+            {
+                "domain_name": domain_name,
+                "system_user": system_user,
+                "channel": channel,
+                "base_plugins": base_plugins,
+                "activate_plugins": activate_plugins or [],
+                "run_db_upgrade": run_db_upgrade,
+            },
+        )
+
+    async def upgrade_tenant_db(
+        self,
+        *,
+        domain_name: str,
+        system_user: str,
+        flush_cache: bool = True,
+    ) -> dict[str, Any]:
+        return await self._post(
+            "/wp/tenants/upgrade-db",
+            {
+                "domain_name": domain_name,
+                "system_user": system_user,
+                "flush_cache": flush_cache,
+            },
+        )

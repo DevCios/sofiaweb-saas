@@ -4,14 +4,19 @@ Security invariants:
 - Listens strictly on WireGuard IP (10.50.0.2:8450), never on 0.0.0.0.
 - Authenticated via constant-time Bearer token (WP_RUNNER_API_TOKEN).
 - NEVER invokes shell=True; executes strictly parameterized argv lists via `sudo -u <system_user> -- wp ...`.
-- Strictly validates domain (*.gon.pe), system_user, DB identifiers, and allowlisted WordPress themes.
+- Strictly validates domain (*.gon.pe), system_user, DB identifiers, versions, channels, and slugs.
+- Supports ADR-009: shared read-only WordPress Core & Base Plugins with writable per-tenant `wp-content/plugins/`
+  so customers can still install, update, and remove their own plugins freely.
 """
 
 import hmac
+import json
 import os
+from pathlib import Path
 import re
 import subprocess
-from typing import Any
+import tempfile
+from typing import Any, Literal
 
 from fastapi import Depends, FastAPI, Header, HTTPException, status
 import httpx
@@ -24,8 +29,20 @@ DB_IDENT_REGEX = re.compile(r"^[a-zA-Z0-9_]{3,64}$")
 WP_ADMIN_REGEX = re.compile(r"^[a-z][a-z0-9_]{3,31}$")
 LOCALE_REGEX = re.compile(r"^[a-z]{2}_[A-Z]{2}$")
 TIMEZONE_REGEX = re.compile(r"^[A-Za-z_]+/[A-Za-z_]+$")
+VERSION_REGEX = re.compile(r"^[0-9]+\.[0-9]+(?:\.[0-9]+)?(?:-[a-zA-Z0-9._-]+)?$")
+PLUGIN_SLUG_REGEX = re.compile(r"^[a-z0-9][a-z0-9_-]{1,63}$")
+
+SHARED_CORE_SKIP_ENTRIES: set[str] = {"wp-content", "wp-config.php", "wp-config-sample.php"}
 
 app = FastAPI(title="GON.PE VPS2 WP-CLI Runner", docs_url=None, redoc_url=None)
+
+
+def get_releases_root() -> Path:
+    return Path(os.environ.get("WP_RELEASES_BASE_DIR", "/opt/gonpe/wp-releases"))
+
+
+def get_sites_root() -> Path:
+    return Path(os.environ.get("WP_SITES_BASE_DIR", "/home"))
 
 
 def verify_bearer_token(authorization: str | None = Header(default=None)) -> None:
@@ -42,6 +59,103 @@ def verify_bearer_token(authorization: str | None = Header(default=None)) -> Non
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Token inválido.")
 
 
+def _atomic_symlink(target: Path, link_path: Path) -> None:
+    """Atomically creates or replaces a symlink pointing to target."""
+    link_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_link = link_path.parent / f".{link_path.name}.tmp.{os.getpid()}"
+    if tmp_link.exists() or tmp_link.is_symlink():
+        tmp_link.unlink()
+    os.symlink(str(target), str(tmp_link))
+    os.replace(str(tmp_link), str(link_path))
+
+
+def _update_managed_plugins_manifest(slug: str, channel: str, version: str) -> None:
+    root = get_releases_root()
+    root.mkdir(parents=True, exist_ok=True)
+    manifest_path = root / "managed-plugins.json"
+    data: dict[str, Any] = {"plugins": {}}
+    if manifest_path.exists():
+        try:
+            loaded = json.loads(manifest_path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict) and isinstance(loaded.get("plugins"), dict):
+                data = loaded
+        except json.JSONDecodeError:
+            data = {"plugins": {}}
+
+    entry = data["plugins"].setdefault(slug, {})
+    entry[channel] = version
+
+    fd, tmp_name = tempfile.mkstemp(dir=str(root), prefix=".managed-plugins.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(data, fh, indent=2, sort_keys=True)
+        os.replace(tmp_name, str(manifest_path))
+    finally:
+        if os.path.exists(tmp_name):
+            os.unlink(tmp_name)
+
+
+def _link_tenant_shared_layout(
+    *,
+    domain_name: str,
+    channel: str,
+    base_plugins: list[str],
+    link_core: bool = True,
+) -> dict[str, Any]:
+    """Links a tenant docroot to the read-only shared core, mu-plugins, and base plugins.
+
+    Preserves tenant-owned `wp-config.php`, `wp-content/uploads`, and any customer-installed
+    plugins inside `wp-content/plugins/`.
+    """
+    releases = get_releases_root()
+    docroot = get_sites_root() / domain_name / "public_html"
+    docroot.mkdir(parents=True, exist_ok=True)
+
+    linked_core = False
+    core_channel_link = releases / "core" / "channels" / channel
+    if link_core and core_channel_link.exists():
+        for entry in core_channel_link.iterdir():
+            if entry.name in SHARED_CORE_SKIP_ENTRIES:
+                continue
+            dest = docroot / entry.name
+            if dest.is_symlink() or dest.is_file():
+                _atomic_symlink(core_channel_link / entry.name, dest)
+            elif not dest.exists():
+                _atomic_symlink(core_channel_link / entry.name, dest)
+        linked_core = True
+
+    wp_content = docroot / "wp-content"
+    (wp_content / "uploads").mkdir(parents=True, exist_ok=True)
+    (wp_content / "themes").mkdir(parents=True, exist_ok=True)
+    plugins_dir = wp_content / "plugins"
+    plugins_dir.mkdir(parents=True, exist_ok=True)
+
+    mu_channel = releases / "mu-plugins" / "channels" / channel
+    linked_mu = False
+    if mu_channel.exists():
+        mu_dest = wp_content / "mu-plugins"
+        if mu_dest.is_symlink() or not mu_dest.exists():
+            _atomic_symlink(mu_channel, mu_dest)
+            linked_mu = True
+
+    linked_plugins: list[str] = []
+    for slug in base_plugins:
+        plugin_channel = releases / "plugins" / slug / "channels" / channel
+        if not plugin_channel.exists():
+            continue
+        dest = plugins_dir / slug
+        # Only create or update if not already a customer-owned non-symlink directory
+        if dest.is_symlink() or not dest.exists():
+            _atomic_symlink(plugin_channel, dest)
+            linked_plugins.append(slug)
+
+    return {
+        "linked_core": linked_core,
+        "linked_mu_plugins": linked_mu,
+        "linked_base_plugins": linked_plugins,
+    }
+
+
 class WpInstallRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -56,6 +170,9 @@ class WpInstallRequest(BaseModel):
     admin_password: str = Field(min_length=10, max_length=128)
     admin_email: EmailStr
     locale: str = "es_PE"
+    use_shared_core: bool = True
+    release_channel: Literal["canary", "stable"] = "stable"
+    base_plugins: list[str] = Field(default_factory=list, max_length=30)
 
     @field_validator("domain_name")
     @classmethod
@@ -92,6 +209,17 @@ class WpInstallRequest(BaseModel):
         if not LOCALE_REGEX.match(v):
             raise ValueError("Locale inválido.")
         return v
+
+    @field_validator("base_plugins")
+    @classmethod
+    def check_base_plugins(cls, v: list[str]) -> list[str]:
+        cleaned: list[str] = []
+        for slug in v:
+            s = slug.strip().lower()
+            if not PLUGIN_SLUG_REGEX.match(s):
+                raise ValueError(f"Slug de plugin inválido: '{slug}'.")
+            cleaned.append(s)
+        return cleaned
 
 
 class SmtpConfig(BaseModel):
@@ -162,9 +290,153 @@ class WpVerifyRequest(BaseModel):
         return val
 
 
+class CoreStageRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    version: str
+    locale: str = "es_PE"
+
+    @field_validator("version")
+    @classmethod
+    def check_version(cls, v: str) -> str:
+        val = v.strip()
+        if not VERSION_REGEX.match(val):
+            raise ValueError("Versión de WordPress Core inválida.")
+        return val
+
+    @field_validator("locale")
+    @classmethod
+    def check_locale(cls, v: str) -> str:
+        if not LOCALE_REGEX.match(v):
+            raise ValueError("Locale inválido.")
+        return v
+
+
+class CorePromoteRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    version: str
+    channel: Literal["canary", "stable"]
+
+    @field_validator("version")
+    @classmethod
+    def check_version(cls, v: str) -> str:
+        val = v.strip()
+        if not VERSION_REGEX.match(val):
+            raise ValueError("Versión de WordPress Core inválida.")
+        return val
+
+
+class PluginStageRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    slug: str
+    version: str
+
+    @field_validator("slug")
+    @classmethod
+    def check_slug(cls, v: str) -> str:
+        val = v.strip().lower()
+        if not PLUGIN_SLUG_REGEX.match(val):
+            raise ValueError("Slug de plugin inválido.")
+        return val
+
+    @field_validator("version")
+    @classmethod
+    def check_version(cls, v: str) -> str:
+        val = v.strip()
+        if not VERSION_REGEX.match(val):
+            raise ValueError("Versión de plugin inválida.")
+        return val
+
+
+class PluginPromoteRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    slug: str
+    version: str
+    channel: Literal["canary", "stable"]
+
+    @field_validator("slug")
+    @classmethod
+    def check_slug(cls, v: str) -> str:
+        val = v.strip().lower()
+        if not PLUGIN_SLUG_REGEX.match(val):
+            raise ValueError("Slug de plugin inválido.")
+        return val
+
+    @field_validator("version")
+    @classmethod
+    def check_version(cls, v: str) -> str:
+        val = v.strip()
+        if not VERSION_REGEX.match(val):
+            raise ValueError("Versión de plugin inválida.")
+        return val
+
+
+class TenantSyncRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    domain_name: str
+    system_user: str
+    channel: Literal["canary", "stable"]
+    base_plugins: list[str] = Field(default_factory=list, max_length=30)
+    activate_plugins: list[str] = Field(default_factory=list, max_length=30)
+    run_db_upgrade: bool = True
+
+    @field_validator("domain_name")
+    @classmethod
+    def check_domain(cls, v: str) -> str:
+        val = v.strip().lower()
+        if not DOMAIN_REGEX.match(val):
+            raise ValueError("Dominio inválido.")
+        return val
+
+    @field_validator("system_user")
+    @classmethod
+    def check_sysuser(cls, v: str) -> str:
+        if not SYSUSER_REGEX.match(v):
+            raise ValueError("Usuario Linux inválido.")
+        return v
+
+    @field_validator("base_plugins", "activate_plugins")
+    @classmethod
+    def check_slugs(cls, v: list[str]) -> list[str]:
+        cleaned: list[str] = []
+        for slug in v:
+            s = slug.strip().lower()
+            if not PLUGIN_SLUG_REGEX.match(s):
+                raise ValueError(f"Slug de plugin inválido: '{slug}'.")
+            cleaned.append(s)
+        return cleaned
+
+
+class TenantUpgradeDbRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    domain_name: str
+    system_user: str
+    flush_cache: bool = True
+
+    @field_validator("domain_name")
+    @classmethod
+    def check_domain(cls, v: str) -> str:
+        val = v.strip().lower()
+        if not DOMAIN_REGEX.match(val):
+            raise ValueError("Dominio inválido.")
+        return val
+
+    @field_validator("system_user")
+    @classmethod
+    def check_sysuser(cls, v: str) -> str:
+        if not SYSUSER_REGEX.match(v):
+            raise ValueError("Usuario Linux inválido.")
+        return v
+
+
 def run_wp_cli(system_user: str, domain_name: str, wp_args: list[str]) -> str:
     """Executes WP-CLI without a shell under the site's isolated Linux user."""
-    docroot = f"/home/{domain_name}/public_html"
+    docroot = str(get_sites_root() / domain_name / "public_html")
     cmd = [
         "sudo",
         "-u",
@@ -191,6 +463,40 @@ def run_wp_cli(system_user: str, domain_name: str, wp_args: list[str]) -> str:
     return proc.stdout.strip()
 
 
+def run_release_wp_cli(target_path: Path, wp_args: list[str]) -> str:
+    """Executes WP-CLI for staging shared read-only releases (never shell=True, never --allow-root)."""
+    release_user = os.environ.get("WP_RELEASE_SYSTEM_USER", "gonpe_rel").strip()
+    if not SYSUSER_REGEX.match(release_user):
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="WP_RELEASE_SYSTEM_USER inválido.",
+        )
+    cmd = [
+        "sudo",
+        "-u",
+        release_user,
+        "--",
+        "wp",
+        f"--path={target_path}",
+        "--no-color",
+        *wp_args,
+    ]
+    proc = subprocess.run(
+        cmd,
+        shell=False,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    if proc.returncode != 0:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"WP-CLI release falló ({wp_args[:2]}): {proc.stderr.strip()[:250]}",
+        )
+    return proc.stdout.strip()
+
+
 @app.get("/health")
 def health() -> dict[str, str]:
     return {"status": "ok", "service": "gonpe-wp-runner"}
@@ -198,10 +504,25 @@ def health() -> dict[str, str]:
 
 @app.post("/wp/install", dependencies=[Depends(verify_bearer_token)])
 def wp_install(payload: WpInstallRequest) -> dict[str, Any]:
-    run_wp_cli(
-        payload.system_user,
-        payload.domain_name,
-        ["core", "download", f"--locale={payload.locale}", "--skip-content", "--force"],
+    shared_meta: dict[str, Any] = {"linked_core": False, "linked_base_plugins": []}
+    if payload.use_shared_core:
+        shared_meta = _link_tenant_shared_layout(
+            domain_name=payload.domain_name,
+            channel=payload.release_channel,
+            base_plugins=payload.base_plugins,
+            link_core=True,
+        )
+
+    if not shared_meta["linked_core"]:
+        run_wp_cli(
+            payload.system_user,
+            payload.domain_name,
+            ["core", "download", f"--locale={payload.locale}", "--skip-content", "--force"],
+        )
+
+    extra_php = (
+        "define('WP_AUTO_UPDATE_CORE', false);\n"
+        "define('AUTOMATIC_UPDATER_DISABLED', true);\n"
     )
     run_wp_cli(
         payload.system_user,
@@ -213,6 +534,7 @@ def wp_install(payload: WpInstallRequest) -> dict[str, Any]:
             f"--dbuser={payload.db_user}",
             f"--dbpass={payload.db_password}",
             "--dbhost=localhost",
+            f"--extra-php={extra_php}",
             "--force",
         ],
     )
@@ -230,7 +552,20 @@ def wp_install(payload: WpInstallRequest) -> dict[str, Any]:
             "--skip-email",
         ],
     )
-    return {"ok": True, "domain": payload.domain_name}
+    for slug in shared_meta["linked_base_plugins"]:
+        run_wp_cli(
+            payload.system_user,
+            payload.domain_name,
+            ["plugin", "activate", slug],
+        )
+
+    return {
+        "ok": True,
+        "domain": payload.domain_name,
+        "shared_core": shared_meta["linked_core"],
+        "release_channel": payload.release_channel,
+        "linked_base_plugins": shared_meta["linked_base_plugins"],
+    }
 
 
 @app.post("/wp/configure", dependencies=[Depends(verify_bearer_token)])
@@ -289,3 +624,136 @@ async def wp_verify(payload: WpVerifyRequest) -> dict[str, Any]:
             }
     except Exception as exc:
         return {"ok": False, "http_status": 0, "detail": str(exc)[:200]}
+
+
+# ---------------------------------------------------------------------------
+# ADR-009: Shared Read-Only WordPress Core & Base Plugin Release Endpoints
+# ---------------------------------------------------------------------------
+
+
+@app.post("/wp/releases/core/stage", dependencies=[Depends(verify_bearer_token)])
+def stage_core_release(payload: CoreStageRequest) -> dict[str, Any]:
+    target_dir = get_releases_root() / "core" / payload.version
+    target_dir.mkdir(parents=True, exist_ok=True)
+    run_release_wp_cli(
+        target_dir,
+        [
+            "core",
+            "download",
+            f"--version={payload.version}",
+            f"--locale={payload.locale}",
+            "--skip-content",
+            "--force",
+        ],
+    )
+    return {"ok": True, "component": "CORE", "version": payload.version, "path": str(target_dir)}
+
+
+@app.post("/wp/releases/core/promote", dependencies=[Depends(verify_bearer_token)])
+def promote_core_release(payload: CorePromoteRequest) -> dict[str, Any]:
+    target_dir = get_releases_root() / "core" / payload.version
+    if not target_dir.exists():
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Core release '{payload.version}' no está preparado en VPS 2.",
+        )
+    channel_link = get_releases_root() / "core" / "channels" / payload.channel
+    _atomic_symlink(target_dir, channel_link)
+    return {
+        "ok": True,
+        "component": "CORE",
+        "channel": payload.channel,
+        "version": payload.version,
+    }
+
+
+@app.post("/wp/releases/plugins/stage", dependencies=[Depends(verify_bearer_token)])
+def stage_plugin_release(payload: PluginStageRequest) -> dict[str, Any]:
+    releases = get_releases_root()
+    staging_wp = releases / "core" / "channels" / "stable"
+    target_dir = releases / "plugins" / payload.slug / payload.version
+    target_dir.mkdir(parents=True, exist_ok=True)
+
+    run_release_wp_cli(
+        staging_wp if staging_wp.exists() else target_dir,
+        [
+            "plugin",
+            "install",
+            payload.slug,
+            f"--version={payload.version}",
+            "--force",
+            "--skip-plugins",
+            "--skip-themes",
+        ],
+    )
+    return {
+        "ok": True,
+        "component": "PLUGIN",
+        "slug": payload.slug,
+        "version": payload.version,
+        "path": str(target_dir),
+    }
+
+
+@app.post("/wp/releases/plugins/promote", dependencies=[Depends(verify_bearer_token)])
+def promote_plugin_release(payload: PluginPromoteRequest) -> dict[str, Any]:
+    target_dir = get_releases_root() / "plugins" / payload.slug / payload.version
+    if not target_dir.exists():
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Plugin release '{payload.slug}@{payload.version}' no está preparado en VPS 2.",
+        )
+    channel_link = get_releases_root() / "plugins" / payload.slug / "channels" / payload.channel
+    _atomic_symlink(target_dir, channel_link)
+    _update_managed_plugins_manifest(payload.slug, payload.channel, payload.version)
+    return {
+        "ok": True,
+        "component": "PLUGIN",
+        "slug": payload.slug,
+        "channel": payload.channel,
+        "version": payload.version,
+    }
+
+
+@app.post("/wp/tenants/sync", dependencies=[Depends(verify_bearer_token)])
+def sync_tenant_release(payload: TenantSyncRequest) -> dict[str, Any]:
+    layout = _link_tenant_shared_layout(
+        domain_name=payload.domain_name,
+        channel=payload.channel,
+        base_plugins=payload.base_plugins,
+        link_core=True,
+    )
+    for slug in payload.activate_plugins:
+        run_wp_cli(
+            payload.system_user,
+            payload.domain_name,
+            ["plugin", "activate", slug],
+        )
+    if payload.run_db_upgrade:
+        run_wp_cli(
+            payload.system_user,
+            payload.domain_name,
+            ["core", "update-db"],
+        )
+    return {
+        "ok": True,
+        "domain": payload.domain_name,
+        "channel": payload.channel,
+        **layout,
+    }
+
+
+@app.post("/wp/tenants/upgrade-db", dependencies=[Depends(verify_bearer_token)])
+def upgrade_tenant_db(payload: TenantUpgradeDbRequest) -> dict[str, Any]:
+    run_wp_cli(
+        payload.system_user,
+        payload.domain_name,
+        ["core", "update-db"],
+    )
+    if payload.flush_cache:
+        run_wp_cli(
+            payload.system_user,
+            payload.domain_name,
+            ["cache", "flush"],
+        )
+    return {"ok": True, "domain": payload.domain_name}

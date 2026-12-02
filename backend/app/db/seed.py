@@ -6,13 +6,15 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
-from app.core.enums import BillingCycle, PlanType, ServerRole, UserRole
+from app.core.enums import BillingCycle, PlanType, ServerRole, UserRole, WpComponentType
 from app.core.security import hash_password
+from app.db.base import utc_now
 from app.db.session import AsyncSessionLocal
 from app.models.plan import Plan, PlanFeature
 from app.models.service import DnsZone, Server
 from app.models.subdomain import ReservedSubdomain
 from app.models.user import User
+from app.models.wordpress_release import WpReleaseArtifact
 from app.modules.subdomains.validator import CORE_BLOCKED_SUBSTRINGS, CORE_RESERVED_LABELS
 
 INITIAL_PLANS: list[dict] = [
@@ -183,6 +185,47 @@ async def seed_database(db: AsyncSession) -> None:
     zone_name = f"{settings.BASE_DOMAIN}."
     if not (await db.execute(select(DnsZone).where(DnsZone.zone_name == zone_name))).scalar_one_or_none():
         db.add(DnsZone(zone_name=zone_name, serial=1))
+
+    # 3b. Seed baseline shared WordPress Core & Base Plugins (ADR-009)
+    now = utc_now()
+    initial_wp_releases = [
+        (WpComponentType.CORE, "wordpress", "WordPress Core", "6.7.2", True, "Versión base compartida read-only"),
+        (WpComponentType.PLUGIN, "litespeed-cache", "LiteSpeed Cache", "6.5.2", True, "Caché nativo OpenLiteSpeed"),
+        (WpComponentType.PLUGIN, "wp-mail-smtp", "WP Mail SMTP", "4.2.0", True, "Integración SMTP con mail.gon.pe"),
+        (
+            WpComponentType.PLUGIN,
+            "limit-login-attempts-reloaded",
+            "Limit Login Attempts Reloaded",
+            "2.26.16",
+            False,
+            "Protección contra fuerza bruta en wp-login.php",
+        ),
+    ]
+    for comp_type, slug, display_name, version, is_mandatory, notes in initial_wp_releases:
+        existing_rel = (
+            await db.execute(
+                select(WpReleaseArtifact).where(
+                    WpReleaseArtifact.component_type == comp_type,
+                    WpReleaseArtifact.slug == slug,
+                    WpReleaseArtifact.version == version,
+                )
+            )
+        ).scalar_one_or_none()
+        if not existing_rel:
+            db.add(
+                WpReleaseArtifact(
+                    component_type=comp_type,
+                    slug=slug,
+                    display_name=display_name,
+                    version=version,
+                    is_mandatory=is_mandatory,
+                    is_active_canary=True,
+                    is_active_stable=True,
+                    status="PROMOTED",
+                    notes=notes,
+                    staged_at=now,
+                )
+            )
 
     # 4. Seed development SUPER_ADMIN (never uses default password in production)
     admin_email = os.getenv("SEED_ADMIN_EMAIL", "admin@gon.pe").strip().lower()

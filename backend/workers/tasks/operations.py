@@ -58,3 +58,37 @@ def mark_past_due_subscriptions() -> dict[str, int]:
             return {"marked_past_due": len(rows)}
 
     return asyncio.run(_run())
+
+
+@celery_app.task(name="workers.tasks.operations.run_wordpress_rollout")
+def run_wordpress_rollout(
+    component_type: str,
+    slug: str,
+    target_version: str,
+    channel: str,
+    activate_on_tenants: bool = False,
+) -> dict[str, object]:
+    """Asynchronous Celery task for centralized WordPress Core or Base Plugin rollout."""
+    from app.core.enums import WpComponentType, WpReleaseChannel
+    from app.integrations.wordpress import WordPressClient
+    from app.modules.wordpress_releases.service import execute_rollout
+
+    async def _run() -> dict[str, object]:
+        async with AsyncSessionLocal() as session:
+            job = await execute_rollout(
+                session,
+                wp_client=WordPressClient(),
+                component_type=WpComponentType(component_type),
+                slug=slug,
+                target_version=target_version,
+                channel=WpReleaseChannel(channel),
+                activate_on_tenants=activate_on_tenants,
+            )
+            return {
+                "rollout_id": str(job.id),
+                "status": job.status.value,
+                "succeeded_tenants": job.succeeded_tenants,
+                "failed_tenants": job.failed_tenants,
+            }
+
+    return asyncio.run(_run())

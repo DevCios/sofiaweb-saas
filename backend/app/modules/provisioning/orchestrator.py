@@ -37,6 +37,10 @@ from app.models.user import User
 from app.modules.audit.service import record_audit
 from app.modules.provisioning.providers import ProvisioningProviders
 from app.modules.wizard.service import extract_plan_limits
+from app.modules.wordpress_releases.service import (
+    get_active_base_plugin_slugs,
+    get_active_core_version,
+)
 
 
 def _safe_identifier(prefix: str, label: str, max_len: int = 16) -> str:
@@ -373,6 +377,8 @@ async def execute_provisioning_job(
             if not wp_pass or not db_pass:
                 raise RuntimeError("Faltan credenciales cifradas para instalar WordPress.")
 
+            base_plugins = await get_active_base_plugin_slugs(db, hs.wp_release_channel)
+            active_core = await get_active_core_version(db, hs.wp_release_channel)
             res = await providers.wordpress.install_wordpress(
                 domain_name=fqdn,
                 system_user=hs.cyberpanel_user or "gonpeuser",
@@ -383,7 +389,12 @@ async def execute_provisioning_job(
                 admin_user=wizard.wp_config["wp_admin_user"],
                 admin_password=wp_pass,
                 admin_email=wizard.wp_config["contact_email"],
+                use_shared_core=hs.wp_shared_core,
+                release_channel=hs.wp_release_channel,
+                base_plugins=base_plugins,
             )
+            if active_core:
+                hs.wp_core_version = active_core
             return {"installed": True, "wp_result": res}
 
         if step_name == "configure_wordpress_site":

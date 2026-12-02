@@ -12,6 +12,7 @@ from app.modules.plans.router import router as plans_router
 from app.modules.provisioning.router import router as provisioning_router
 from app.modules.subdomains.router import router as subdomains_router
 from app.modules.wizard.router import router as wizard_router
+from app.modules.wordpress_releases.router import router as wordpress_releases_router
 
 
 def create_app() -> FastAPI:
@@ -51,6 +52,7 @@ def create_app() -> FastAPI:
     app.include_router(wizard_router, prefix=prefix)
     app.include_router(provisioning_router, prefix=prefix)
     app.include_router(operations_router, prefix=prefix)
+    app.include_router(wordpress_releases_router, prefix=prefix)
 
     return app
 

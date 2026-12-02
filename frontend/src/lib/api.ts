@@ -20,6 +20,11 @@ import type {
   UserOut,
   WizardCatalog,
   WizardState,
+  WpComponentType,
+  WpReleaseChannel,
+  WpReleasesOverview,
+  WpRolloutJob,
+  WpTenantItem,
 } from "@/types/api";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api/v1";
@@ -284,6 +289,55 @@ export const api = {
         method: "POST",
         body: JSON.stringify(payload),
       },
+      true
+    ),
+
+  // Admin: WordPress Shared Core & Base Plugins (ADR-009)
+  adminWpOverview: () => apiRequest<WpReleasesOverview>("/admin/wordpress/overview", {}, true),
+  adminWpTenants: () => apiRequest<WpTenantItem[]>("/admin/wordpress/tenants", {}, true),
+  adminWpStageCore: (payload: { version: string; locale?: string; notes?: string }) =>
+    apiRequest<unknown>(
+      "/admin/wordpress/releases/core",
+      { method: "POST", body: JSON.stringify(payload) },
+      true
+    ),
+  adminWpStagePlugin: (payload: {
+    slug: string;
+    display_name: string;
+    version: string;
+    is_mandatory?: boolean;
+    notes?: string;
+  }) =>
+    apiRequest<unknown>(
+      "/admin/wordpress/releases/plugins",
+      { method: "POST", body: JSON.stringify(payload) },
+      true
+    ),
+  adminWpTriggerRollout: (payload: {
+    component_type: WpComponentType;
+    slug: string;
+    target_version: string;
+    channel: WpReleaseChannel;
+    activate_on_tenants?: boolean;
+  }) =>
+    apiRequest<WpRolloutJob>(
+      "/admin/wordpress/rollouts",
+      { method: "POST", body: JSON.stringify(payload) },
+      true
+    ),
+  adminWpRollback: (rolloutId: string) =>
+    apiRequest<WpRolloutJob>(
+      `/admin/wordpress/rollouts/${rolloutId}/rollback`,
+      { method: "POST" },
+      true
+    ),
+  adminWpUpdateTenantChannel: (
+    hostingId: string,
+    payload: { channel: WpReleaseChannel; sync_now?: boolean }
+  ) =>
+    apiRequest<WpTenantItem>(
+      `/admin/wordpress/tenants/${hostingId}/channel`,
+      { method: "PATCH", body: JSON.stringify(payload) },
       true
     ),
 };
