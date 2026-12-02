@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# Bootstrap idempotente del árbol compartido de WordPress Core y Plugins Base (ADR-009) en VPS 2.
+# Ejecutar como root en VPS 2 después de copiar infrastructure/vps2/wp-runner/ en /opt/gonpe-wp-runner.
+set -euo pipefail
+
+RELEASES_ROOT="${WP_RELEASES_BASE_DIR:-/opt/gonpe/wp-releases}"
+RUNNER_DIR="${WP_RUNNER_DIR:-/opt/gonpe-wp-runner}"
+RUNNER_USER="gonpe-runner"
+RELEASE_USER="gonpe_rel"
+SUDOERS_FILE="/etc/sudoers.d/gonpe-wp-runner"
+
+echo "[1/5] Creando usuarios del sistema (${RUNNER_USER} y ${RELEASE_USER}) si no existen..."
+id -u "${RUNNER_USER}" >/dev/null 2>&1 || useradd --system --home-dir /nonexistent --shell /usr/sbin/nologin "${RUNNER_USER}"
+id -u "${RELEASE_USER}" >/dev/null 2>&1 || useradd --system --home-dir /nonexistent --shell /usr/sbin/nologin "${RELEASE_USER}"
+
+echo "[2/5] Creando estructura de directorios en ${RELEASES_ROOT}..."
+mkdir -p \
+  "${RELEASES_ROOT}/core/channels" \
+  "${RELEASES_ROOT}/plugins" \
+  "${RELEASES_ROOT}/mu-plugins/channels/canary" \
+  "${RELEASES_ROOT}/mu-plugins/channels/stable"
+
+echo "[3/5] Instalando mu-plugin gonpe-guard.php en canales canary y stable..."
+GUARD_SRC="${RUNNER_DIR}/mu-plugins/gonpe-guard.php"
+if [[ ! -f "${GUARD_SRC}" ]]; then
+  echo "ERROR: No se encontró ${GUARD_SRC}. Copia primero infrastructure/vps2/wp-runner/ en ${RUNNER_DIR}." >&2
+  exit 1
+fi
+cp -f "${GUARD_SRC}" "${RELEASES_ROOT}/mu-plugins/channels/canary/gonpe-guard.php"
+cp -f "${GUARD_SRC}" "${RELEASES_ROOT}/mu-plugins/channels/stable/gonpe-guard.php"
+
+if [[ ! -f "${RELEASES_ROOT}/managed-plugins.json" ]]; then
+  printf '{\n  "plugins": {}\n}\n' > "${RELEASES_ROOT}/managed-plugins.json"
+fi
+
+echo "[4/5] Aplicando permisos read-only para tenants (755/644, dueño ${RUNNER_USER}:${RELEASE_USER})..."
+chown -R "${RUNNER_USER}:${RELEASE_USER}" "${RELEASES_ROOT}"
+find "${RELEASES_ROOT}" -type d -exec chmod 775 {} +
+find "${RELEASES_ROOT}" -type f -exec chmod 644 {} +
+
+echo "[5/5] Configurando sudoers restringido exclusivamente a /usr/local/bin/wp..."
+cat > "${SUDOERS_FILE}" <<EOF
+# GON.PE WP-CLI Runner: permite ejecutar únicamente WP-CLI sin shell arbitrario
+Defaults:${RUNNER_USER} !requiretty
+${RUNNER_USER} ALL=(ALL) NOPASSWD: /usr/local/bin/wp *
+EOF
+chmod 440 "${SUDOERS_FILE}"
+visudo -cf "${SUDOERS_FILE}"
+
+echo ""
+echo "Bootstrap de WordPress compartido completado."
+echo "Siguiente paso en OpenLiteSpeed / PHP:"
+echo "  - Incluir '${RELEASES_ROOT}' en open_basedir para que los tenants lean el Core y plugins base."
+echo "  - Instalar / habilitar gonpe-wp-runner.service y promover la primera versión de Core y plugins base desde /admin."

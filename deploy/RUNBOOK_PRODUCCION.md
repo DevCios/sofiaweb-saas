@@ -53,8 +53,16 @@ Verificar antes de continuar:
    - Copiar `infrastructure/vps2/mailu/mailu.env.example` -> `/mailu/mailu.env` y completar `SECRET_KEY` y `API_TOKEN`.
    - Levantar con `VPS2_PUBLIC_IPV4=<IP_VPS2> docker compose -f infrastructure/vps2/mailu/docker-compose.yml up -d`.
    - Confirmar que `/api/v1` responde solo en `http://10.50.0.2:8444/api/v1/` (nunca en la IP pública).
-4. **WP-CLI Runner seguro:**
-   - Instalar `infrastructure/vps2/wp-runner/` en `/opt/gonpe-wp-runner`, configurar `/etc/gonpe/wp-runner.env` con `WP_RUNNER_API_TOKEN`, restringir sudoers exclusivamente a `/usr/local/bin/wp`, e iniciar `gonpe-wp-runner.service` escuchando en `10.50.0.2:8450`.
+4. **WP-CLI Runner seguro y WordPress Compartido (ADR-009):**
+   - Instalar `infrastructure/vps2/wp-runner/` en `/opt/gonpe-wp-runner` y crear su entorno virtual Python (`python3 -m venv .venv && .venv/bin/pip install -r requirements.txt`).
+   - Ejecutar el bootstrap de releases compartidos:
+     ```bash
+     chmod +x /opt/gonpe-wp-runner/setup_shared_releases.sh
+     bash /opt/gonpe-wp-runner/setup_shared_releases.sh
+     ```
+   - Configurar `/etc/gonpe/wp-runner.env` con `WP_RUNNER_API_TOKEN` (y opcionalmente `WP_RELEASES_BASE_DIR=/opt/gonpe/wp-releases`, `WP_RELEASE_SYSTEM_USER=gonpe_rel`).
+   - En OpenLiteSpeed / PHP, asegurar que `open_basedir` permita lectura sobre `/opt/gonpe/wp-releases`.
+   - Instalar e iniciar `gonpe-wp-runner.service` escuchando únicamente en `10.50.0.2:8450`.
 
 ---
 
@@ -68,8 +76,10 @@ Verificar antes de continuar:
    docker compose up -d --build
    docker exec gonpe_backend alembic upgrade head
    docker exec -e SEED_ADMIN_EMAIL=admin@gon.pe -e SEED_ADMIN_PASSWORD='<CLAVE_FUERTE>' gonpe_backend python -m app.db.seed
+   docker exec gonpe_backend pytest -v
    ```
 4. Verificar que PostgreSQL (`5432`) y Redis (`6379`) **no tienen puertos publicados** (`ss -tulnp`).
+5. Ingresar al Panel Administrativo (`https://gon.pe/admin` → **WordPress & Plugins**) y ejecutar el primer **Preparar + Promover** de WordPress Core y los plugins base en `stable` antes de aprovisionar clientes.
 
 ---
 
