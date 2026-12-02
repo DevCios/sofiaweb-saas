@@ -219,6 +219,7 @@ async def execute_rollout(
         else:
             art.is_active_stable = art.id == target.id
     target.status = "PROMOTED"
+    await db.flush()
 
     # 3. Sync / upgrade DB / verify all active shared-core tenants in this channel
     tenants = (

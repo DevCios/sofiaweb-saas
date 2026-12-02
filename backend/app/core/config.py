@@ -36,6 +36,9 @@ class Settings(BaseSettings):
     RATE_LIMIT_AUTH_PER_MINUTE: int = 30
     RATE_LIMIT_SUBDOMAIN_PER_MINUTE: int = 60
 
+    # Set true in production VPS 1 so confirming the wizard dispatches Celery immediately
+    CELERY_AUTO_DISPATCH: bool = False
+
     @property
     def cors_origins_list(self) -> List[str]:
         return [origin.strip() for origin in self.CORS_ORIGINS.split(",") if origin.strip()]
