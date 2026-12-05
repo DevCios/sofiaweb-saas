@@ -10,13 +10,15 @@ Security invariants:
 """
 
 import hmac
+import io
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 import subprocess
 import tempfile
 from typing import Any, Literal
+import zipfile
 
 from fastapi import Depends, FastAPI, Header, HTTPException, status
 import httpx
@@ -32,6 +34,7 @@ TIMEZONE_REGEX = re.compile(r"^[A-Za-z_]+/[A-Za-z_]+$")
 VERSION_REGEX = re.compile(r"^[0-9]+\.[0-9]+(?:\.[0-9]+)?(?:-[a-zA-Z0-9._-]+)?$")
 PLUGIN_SLUG_REGEX = re.compile(r"^[a-z0-9][a-z0-9_-]{1,63}$")
 
+MAX_PLUGIN_BYTES = 200 * 1024 * 1024
 SHARED_CORE_SKIP_ENTRIES: set[str] = {"wp-content", "wp-config.php", "wp-config-sample.php"}
 
 app = FastAPI(title="GON.PE VPS2 WP-CLI Runner", docs_url=None, redoc_url=None)
@@ -497,6 +500,62 @@ def run_release_wp_cli(target_path: Path, wp_args: list[str]) -> str:
     return proc.stdout.strip()
 
 
+def _download_plugin_zip(slug: str, version: str) -> bytes:
+    """Downloads an official release from wordpress.org (slug and version are pre-validated)."""
+    url = f"https://downloads.wordpress.org/plugin/{slug}.{version}.zip"
+    try:
+        resp = httpx.get(url, timeout=60.0, follow_redirects=False)
+    except httpx.HTTPError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"No se pudo descargar {slug}@{version} ({type(exc).__name__}).",
+        ) from exc
+    if resp.status_code != 200:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"wordpress.org respondió HTTP {resp.status_code} para {slug}@{version}.",
+        )
+    return resp.content
+
+
+def _extract_plugin_zip(content: bytes, slug: str, target_dir: Path) -> None:
+    """Extracts `<slug>/...` from the zip so that its files sit directly in target_dir."""
+    invalid = HTTPException(
+        status_code=status.HTTP_502_BAD_GATEWAY, detail="Paquete de plugin inválido."
+    )
+    target_dir.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=str(target_dir.parent), prefix=".stage-") as tmp:
+        staging = Path(tmp) / "plugin"
+        staging.mkdir()
+        try:
+            with zipfile.ZipFile(io.BytesIO(content)) as archive:
+                if sum(i.file_size for i in archive.infolist()) > MAX_PLUGIN_BYTES:
+                    raise invalid
+                for info in archive.infolist():
+                    parts = PurePosixPath(info.filename).parts
+                    if len(parts) < 2 and info.is_dir():
+                        continue
+                    if len(parts) < 2 or parts[0] != slug or ".." in parts or "\\" in info.filename:
+                        raise invalid
+                    dest = staging.joinpath(*parts[1:])
+                    if info.is_dir():
+                        dest.mkdir(parents=True, exist_ok=True)
+                        continue
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    dest.write_bytes(archive.read(info))
+        except zipfile.BadZipFile as exc:
+            raise invalid from exc
+
+        if not any(staging.iterdir()):
+            raise invalid
+        # Tenants need read access to the shared tree.
+        for path in (staging, *staging.rglob("*")):
+            path.chmod(0o755 if path.is_dir() else 0o644)
+        if target_dir.is_dir():
+            target_dir.rmdir()  # only reached when empty
+        os.replace(staging, target_dir)
+
+
 @app.get("/health")
 def health() -> dict[str, str]:
     return {"status": "ok", "service": "gonpe-wp-runner"}
@@ -669,23 +728,12 @@ def promote_core_release(payload: CorePromoteRequest) -> dict[str, Any]:
 
 @app.post("/wp/releases/plugins/stage", dependencies=[Depends(verify_bearer_token)])
 def stage_plugin_release(payload: PluginStageRequest) -> dict[str, Any]:
-    releases = get_releases_root()
-    staging_wp = releases / "core" / "channels" / "stable"
-    target_dir = releases / "plugins" / payload.slug / payload.version
-    target_dir.mkdir(parents=True, exist_ok=True)
-
-    run_release_wp_cli(
-        staging_wp if staging_wp.exists() else target_dir,
-        [
-            "plugin",
-            "install",
-            payload.slug,
-            f"--version={payload.version}",
-            "--force",
-            "--skip-plugins",
-            "--skip-themes",
-        ],
-    )
+    target_dir = get_releases_root() / "plugins" / payload.slug / payload.version
+    # Releases are immutable: an already populated version is left as it is.
+    if not target_dir.is_dir() or not any(target_dir.iterdir()):
+        _extract_plugin_zip(
+            _download_plugin_zip(payload.slug, payload.version), payload.slug, target_dir
+        )
     return {
         "ok": True,
         "component": "PLUGIN",

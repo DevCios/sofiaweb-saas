@@ -309,3 +309,38 @@ async def test_wizard_email_only_plan_skips_wordpress(client: AsyncClient) -> No
     )
     assert conf.status_code == 200
     assert conf.json()["order_status"] == "PROVISIONING"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("broker_down", [False, True])
+async def test_wizard_confirm_publishes_provisioning_job(
+    client: AsyncClient, enqueued_jobs: list[str], monkeypatch, broker_down: bool
+) -> None:
+    if broker_down:
+
+        def _fail(_job_id: str) -> None:
+            raise ConnectionError("broker caído")
+
+        monkeypatch.setattr("app.modules.provisioning.queue._publish", _fail)
+
+    c1 = await register_customer(client, "wiz-queue@ejemplo.pe")
+    h1 = {"Authorization": f"Bearer {c1['access_token']}"}
+    order = await _create_paid_order(client, h1, "taller-cola", plan_code="GON_CORREO")
+    await client.put(
+        f"/api/v1/orders/{order['id']}/wizard/email",
+        headers=h1,
+        json={
+            "mailboxes": [
+                {"local_part": "contacto", "quota_mb": 1024, "password": "CorreoPassword2026"}
+            ],
+            "aliases": [],
+        },
+    )
+    conf = await client.post(
+        f"/api/v1/orders/{order['id']}/wizard/confirm",
+        headers=h1,
+        json={"confirm_installation": True},
+    )
+
+    assert conf.status_code == 200, conf.text
+    assert enqueued_jobs == ([] if broker_down else [conf.json()["provisioning_job_id"]])

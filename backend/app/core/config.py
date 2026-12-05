@@ -1,7 +1,7 @@
 from functools import lru_cache
 from typing import List
 
-from pydantic import field_validator
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -44,6 +44,28 @@ class Settings(BaseSettings):
     @classmethod
     def normalize_base_domain(cls, v: str) -> str:
         return v.strip().lower().strip(".")
+
+    @field_validator("APP_ENV")
+    @classmethod
+    def normalize_app_env(cls, v: str) -> str:
+        return v.strip().lower()
+
+    @model_validator(mode="after")
+    def require_real_secrets_in_production(self) -> "Settings":
+        if self.APP_ENV != "production":
+            return self
+        weak: list[str] = []
+        jwt_key = self.JWT_SECRET_KEY.strip()
+        if len(jwt_key) < 32 or jwt_key.startswith(("CHANGE_ME", "dev-only")):
+            weak.append("JWT_SECRET_KEY")
+        wizard_key = self.WIZARD_ENCRYPTION_KEY.strip()
+        if len(wizard_key) < 32 or wizard_key.startswith("CHANGE_ME"):
+            weak.append("WIZARD_ENCRYPTION_KEY")
+        if weak:
+            raise ValueError(
+                f"Secretos ausentes o de ejemplo en producción: {', '.join(weak)}."
+            )
+        return self
 
 
 @lru_cache

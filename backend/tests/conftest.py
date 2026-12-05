@@ -15,6 +15,14 @@ from app.main import app
 from app.models.user import User
 
 
+@pytest.fixture(autouse=True)
+def enqueued_jobs(monkeypatch) -> list[str]:
+    """Replaces the Celery publish so tests never need a Redis broker."""
+    published: list[str] = []
+    monkeypatch.setattr("app.modules.provisioning.queue._publish", published.append)
+    return published
+
+
 @pytest_asyncio.fixture
 async def db_session() -> AsyncGenerator[AsyncSession, None]:
     engine = create_async_engine("sqlite+aiosqlite:///:memory:", future=True)

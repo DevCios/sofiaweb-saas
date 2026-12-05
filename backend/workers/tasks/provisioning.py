@@ -1,4 +1,3 @@
-import asyncio
 from uuid import UUID
 
 from app.core.enums import ProvisioningJobStatus
@@ -6,6 +5,7 @@ from app.db.session import AsyncSessionLocal
 from app.modules.provisioning.orchestrator import execute_provisioning_job
 from app.modules.provisioning.providers import get_provisioning_providers
 from workers.celery_app import celery_app
+from workers.runtime import run_async
 
 
 @celery_app.task(
@@ -25,7 +25,7 @@ def run_provisioning_job(self, job_id: str) -> dict[str, str]:
             )
             return {"job_id": str(job.id), "status": job.status.value}
 
-    result = asyncio.run(_run())
+    result = run_async(_run())
     if result["status"] == ProvisioningJobStatus.FAILED.value and self.request.retries < self.max_retries:
         raise self.retry(countdown=60 * (self.request.retries + 1))
     return result

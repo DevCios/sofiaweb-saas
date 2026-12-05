@@ -12,6 +12,7 @@ from app.models.operations import ProvisioningJob, ProvisioningJobStep
 from app.models.order import Order, WizardConfiguration
 from app.models.user import Customer, User
 from app.modules.audit.service import record_audit
+from app.modules.provisioning.queue import enqueue_provisioning_job
 from app.modules.wizard.schemas import (
     EmailAliasConfigOut,
     EmailConfigIn,
@@ -560,4 +561,6 @@ async def confirm_wizard_and_queue_provisioning(
         },
     )
     await db.commit()
+    # Publish only after commit so the worker can always see the job.
+    await enqueue_provisioning_job(job.id)
     return _build_wizard_state(order, wizard, plan_name, limits, provisioning_job_id=job.id)

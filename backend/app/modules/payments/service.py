@@ -145,6 +145,30 @@ async def _upsert_transactions(
             tx.approved_at = rtx.approved_at
 
 
+async def _subdomain_taken_by_other(db: AsyncSession, order: Order) -> bool:
+    """True if another customer owns the name or holds it with their own order."""
+    label = order.subdomain_fqdn.split(".")[0]
+    subdomain = (
+        await db.execute(select(Subdomain).where(Subdomain.label == label))
+    ).scalar_one_or_none()
+    if (
+        subdomain is not None
+        and subdomain.status != SubdomainStatus.RELEASED
+        and subdomain.customer_id not in (None, order.customer_id)
+    ):
+        return True
+
+    other_hold = select(SubdomainReservation.id).where(
+        SubdomainReservation.label == label,
+        SubdomainReservation.status == ReservationStatus.ACTIVE,
+        SubdomainReservation.expires_at > utc_now(),
+        SubdomainReservation.order_id.is_not(None),
+        SubdomainReservation.order_id != order.id,
+        SubdomainReservation.customer_id != order.customer_id,
+    )
+    return (await db.execute(other_hold)).first() is not None
+
+
 async def _apply_verified_payment_state(
     db: AsyncSession,
     *,
@@ -177,6 +201,33 @@ async def _apply_verified_payment_state(
 
     # 1. APPROVED -> confirm commercial order as PAID & convert subdomain reservation
     if remote.status == PaySofiaOrderStatus.APPROVED:
+        # Money can arrive after the order was cancelled or the name went to someone else.
+        refund_reason: str | None = None
+        if order.status == OrderStatus.CANCELLED:
+            refund_reason = "order_cancelled"
+        elif order.status == OrderStatus.PENDING_PAYMENT and await _subdomain_taken_by_other(
+            db, order
+        ):
+            refund_reason = "subdomain_taken"
+            order.status = OrderStatus.CANCELLED
+            order.cancelled_at = now
+
+        if refund_reason and previous_provider_status != payment.provider_status:
+            await record_audit(
+                db,
+                action="payment.requires_refund",
+                resource_type="payment",
+                resource_id=payment.id,
+                actor=actor,
+                actor_ip=actor_ip,
+                after_state={
+                    "source": source,
+                    "order_ref": order.order_ref,
+                    "reason": refund_reason,
+                    "amount": str(payment.amount),
+                },
+            )
+
         if order.status == OrderStatus.PENDING_PAYMENT:
             order.status = OrderStatus.PAID
             order.paid_at = now
@@ -211,6 +262,16 @@ async def _apply_verified_payment_state(
                     subdomain.status = SubdomainStatus.RESERVED
 
             order.subdomain_id = subdomain.id
+
+            # A paid order outranks temporary holds that have no order yet.
+            holds_stmt = select(SubdomainReservation).where(
+                SubdomainReservation.label == label,
+                SubdomainReservation.status == ReservationStatus.ACTIVE,
+                SubdomainReservation.order_id.is_(None),
+            )
+            for hold in (await db.execute(holds_stmt)).scalars().all():
+                hold.status = ReservationStatus.RELEASED
+                hold.released_at = now
 
             # Create initial PENDING subscription (activated after provisioning)
             existing_sub_stmt = select(Subscription).where(Subscription.order_id == order.id)
@@ -668,7 +729,11 @@ async def cancel_order_with_pay_sofia(
         .limit(1)
     )
     payment = (await db.execute(pay_stmt)).scalar_one_or_none()
-    if payment and payment.pay_sofia_order_id:
+    if (
+        payment
+        and payment.pay_sofia_order_id
+        and payment.provider_status != PaySofiaOrderStatus.CANCELLED.value
+    ):
         try:
             remote = await cancel_payment_order(pay_client, payment.pay_sofia_order_id)
             _verify_remote_financial_integrity(

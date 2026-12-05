@@ -23,6 +23,7 @@ from app.core.enums import (
 )
 from app.db.base import utc_now
 from app.db.session import get_db
+from app.integrations.pay_sofia import PaySofiaClient
 from app.models.operations import AuditLog
 from app.models.order import Order, OrderItem
 from app.models.plan import Plan
@@ -30,6 +31,8 @@ from app.models.subdomain import Subdomain, SubdomainReservation
 from app.models.user import Customer, User
 from app.modules.audit.service import record_audit
 from app.modules.orders.schemas import AdminDashboardOut, OrderCreateRequest, OrderOut
+from app.modules.payments.router import get_pay_sofia_client
+from app.modules.payments.service import cancel_order_with_pay_sofia
 from app.modules.subdomains.service import (
     expire_stale_reservations,
     validate_active_reservation_for_customer,
@@ -186,6 +189,7 @@ async def cancel_my_order(
     request: Request,
     current_user: User = Depends(get_current_user),
     customer: Customer = Depends(get_current_customer),
+    pay_client: PaySofiaClient = Depends(get_pay_sofia_client),
     db: AsyncSession = Depends(get_db),
 ) -> OrderOut:
     stmt = (
@@ -208,19 +212,21 @@ async def cancel_my_order(
         )
 
     previous_status = order.status.value
-    now = utc_now()
-    order.status = OrderStatus.CANCELLED
-    order.cancelled_at = now
-
-    # Release linked active reservation so the subdomain returns to the pool
-    res_stmt = select(SubdomainReservation).where(
-        SubdomainReservation.order_id == order.id,
-        SubdomainReservation.status == ReservationStatus.ACTIVE,
+    # Cancels at PAY SOFIA first, so the checkout link stops accepting money.
+    # If PAY SOFIA cannot confirm it, the order is left untouched.
+    refreshed, _payment = await cancel_order_with_pay_sofia(
+        db,
+        order_id=order.id,
+        customer=customer,
+        actor=current_user,
+        pay_client=pay_client,
+        actor_ip=get_client_ip(request),
     )
-    reservation = (await db.execute(res_stmt)).scalar_one_or_none()
-    if reservation:
-        reservation.status = ReservationStatus.RELEASED
-        reservation.released_at = now
+    if refreshed.status != OrderStatus.CANCELLED:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"PAY SOFIA no confirmó la cancelación (estado del pedido: {refreshed.status.value}).",
+        )
 
     await record_audit(
         db,
@@ -233,9 +239,6 @@ async def cancel_my_order(
         after_state={"status": OrderStatus.CANCELLED.value},
     )
     await db.commit()
-    refreshed = (
-        await db.execute(select(Order).options(selectinload(Order.items)).where(Order.id == order.id))
-    ).scalar_one()
     return OrderOut.model_validate(refreshed)
 
 

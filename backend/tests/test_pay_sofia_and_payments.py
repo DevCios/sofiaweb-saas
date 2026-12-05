@@ -17,7 +17,8 @@ from app.integrations.pay_sofia import (
     RefundCreate,
 )
 from app.main import app
-from app.models.subdomain import Subdomain
+from app.models.operations import AuditLog
+from app.models.subdomain import Subdomain, SubdomainReservation
 from app.modules.payments.router import get_pay_sofia_client
 from tests.conftest import register_customer
 
@@ -399,5 +400,85 @@ async def test_cancelled_or_expired_pay_sofia_order_releases_subdomain(
         # Subdomain reservation is automatically released and available again
         chk = await client.post("/api/v1/subdomains/check", json={"subdomain": "optica-norte"})
         assert chk.json()["available"] is True
+    finally:
+        app.dependency_overrides.pop(get_pay_sofia_client, None)
+
+
+@pytest.mark.asyncio
+async def test_order_cancel_also_cancels_pay_sofia_checkout(client: AsyncClient) -> None:
+    fake = FakePaySofiaServer()
+    app.dependency_overrides[get_pay_sofia_client] = lambda: fake.make_client()
+
+    try:
+        c1 = await register_customer(client, "cancela-pedido@ejemplo.pe")
+        h1 = {"Authorization": f"Bearer {c1['access_token']}"}
+        order = await _create_order_for_customer(client, h1, "libreria-este")
+        pay = (await client.post(f"/api/v1/orders/{order['id']}/pay", headers=h1)).json()
+        po_id = pay["payment"]["pay_sofia_order_id"]
+
+        resp = await client.post(f"/api/v1/orders/{order['id']}/cancel", headers=h1)
+
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["status"] == "CANCELLED"
+        assert fake.orders[po_id]["status"] == "cancelled"
+    finally:
+        app.dependency_overrides.pop(get_pay_sofia_client, None)
+
+
+@pytest.mark.asyncio
+async def test_late_approval_never_takes_subdomain_from_new_owner(
+    client: AsyncClient,
+    db_session: AsyncSession,
+) -> None:
+    fake = FakePaySofiaServer()
+    app.dependency_overrides[get_pay_sofia_client] = lambda: fake.make_client()
+
+    try:
+        first = await register_customer(client, "tarde@ejemplo.pe")
+        second = await register_customer(client, "puntual@ejemplo.pe")
+        h1 = {"Authorization": f"Bearer {first['access_token']}"}
+        h2 = {"Authorization": f"Bearer {second['access_token']}"}
+
+        old = await _create_order_for_customer(client, h1, "panaderia-sol")
+        old_po = (await client.post(f"/api/v1/orders/{old['id']}/pay", headers=h1)).json()
+        old_po_id = old_po["payment"]["pay_sofia_order_id"]
+
+        # The first reservation lapses and another customer buys the same name
+        reservation = (
+            await db_session.execute(
+                select(SubdomainReservation).where(SubdomainReservation.label == "panaderia-sol")
+            )
+        ).scalar_one()
+        reservation.expires_at = datetime.now(timezone.utc) - timedelta(minutes=1)
+        await db_session.commit()
+
+        new = await _create_order_for_customer(client, h2, "panaderia-sol")
+        new_po = (await client.post(f"/api/v1/orders/{new['id']}/pay", headers=h2)).json()
+        fake.orders[new_po["payment"]["pay_sofia_order_id"]]["status"] = "approved"
+        paid = await client.get(f"/api/v1/orders/{new['id']}/payment-status", headers=h2)
+        assert paid.json()["order_status"] == "PAID"
+        owner_id = (
+            await db_session.execute(
+                select(Subdomain.customer_id).where(Subdomain.label == "panaderia-sol")
+            )
+        ).scalar_one()
+
+        fake.orders[old_po_id]["status"] = "approved"
+        late = await client.get(f"/api/v1/orders/{old['id']}/payment-status", headers=h1)
+
+        assert late.status_code == 200, late.text
+        assert late.json()["order_status"] == "CANCELLED"
+        assert late.json()["wizard_enabled"] is False
+        assert (
+            await db_session.execute(
+                select(Subdomain.customer_id).where(Subdomain.label == "panaderia-sol")
+            )
+        ).scalar_one() == owner_id
+        flagged = (
+            await db_session.execute(
+                select(AuditLog).where(AuditLog.action == "payment.requires_refund")
+            )
+        ).scalars().all()
+        assert len(flagged) == 1
     finally:
         app.dependency_overrides.pop(get_pay_sofia_client, None)

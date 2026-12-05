@@ -1,5 +1,3 @@
-import asyncio
-
 from sqlalchemy import select
 
 from app.core.enums import SubscriptionStatus
@@ -9,6 +7,7 @@ from app.models.order import Subscription
 from app.models.service import Server
 from app.modules.operations.dnsbl import check_ip_dnsbl
 from workers.celery_app import celery_app
+from workers.runtime import run_async
 
 
 @celery_app.task(name="workers.tasks.operations.check_vps2_dnsbl_reputation")
@@ -33,7 +32,7 @@ def check_vps2_dnsbl_reputation() -> dict[str, object]:
             await session.commit()
             return result
 
-    return asyncio.run(_run())
+    return run_async(_run())
 
 
 @celery_app.task(name="workers.tasks.operations.mark_past_due_subscriptions")
@@ -57,7 +56,7 @@ def mark_past_due_subscriptions() -> dict[str, int]:
             await session.commit()
             return {"marked_past_due": len(rows)}
 
-    return asyncio.run(_run())
+    return run_async(_run())
 
 
 @celery_app.task(name="workers.tasks.operations.run_wordpress_rollout")
@@ -91,4 +90,4 @@ def run_wordpress_rollout(
                 "failed_tenants": job.failed_tenants,
             }
 
-    return asyncio.run(_run())
+    return run_async(_run())

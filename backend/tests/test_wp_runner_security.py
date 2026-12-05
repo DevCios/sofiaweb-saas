@@ -1,8 +1,11 @@
 import importlib.util
+import io
 from pathlib import Path
 from unittest.mock import MagicMock, patch
+import zipfile
 
 from fastapi.testclient import TestClient
+import pytest
 
 
 def _load_wp_runner_module():
@@ -179,3 +182,43 @@ def test_wp_runner_shared_releases_and_preserves_customer_plugins(monkeypatch, t
         for call in mock_run.call_args_list:
             assert call.kwargs.get("shell") is False
             assert "--allow-root" not in call.args[0]
+
+
+def _zip_bytes(files: dict[str, str]) -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        for name, body in files.items():
+            archive.writestr(name, body)
+    return buffer.getvalue()
+
+
+@pytest.mark.parametrize(
+    ("files", "expected_status"),
+    [
+        ({"litespeed-cache/litespeed-cache.php": "<?php", "litespeed-cache/src/a.php": "<?php"}, 200),
+        ({"litespeed-cache/../../evil.php": "<?php"}, 502),
+        ({"otro-plugin/x.php": "<?php"}, 502),
+    ],
+)
+def test_wp_runner_plugin_stage_fills_release_dir(
+    monkeypatch, tmp_path, files: dict[str, str], expected_status: int
+) -> None:
+    monkeypatch.setenv("WP_RUNNER_API_TOKEN", "runner_secret_test_token")
+    monkeypatch.setenv("WP_RELEASES_BASE_DIR", str(tmp_path / "releases"))
+    runner_mod = _load_wp_runner_module()
+    monkeypatch.setattr(runner_mod, "_download_plugin_zip", lambda _s, _v: _zip_bytes(files))
+
+    resp = TestClient(runner_mod.app).post(
+        "/wp/releases/plugins/stage",
+        headers={"Authorization": "Bearer runner_secret_test_token"},
+        json={"slug": "litespeed-cache", "version": "6.5.2"},
+    )
+
+    assert resp.status_code == expected_status, resp.text
+    target = tmp_path / "releases" / "plugins" / "litespeed-cache" / "6.5.2"
+    if expected_status == 200:
+        assert (target / "litespeed-cache.php").is_file()
+        assert (target / "src" / "a.php").is_file()
+    else:
+        assert not target.exists()
+        assert not list(tmp_path.rglob("evil.php"))
