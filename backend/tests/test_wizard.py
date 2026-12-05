@@ -314,7 +314,11 @@ async def test_wizard_email_only_plan_skips_wordpress(client: AsyncClient) -> No
 @pytest.mark.asyncio
 @pytest.mark.parametrize("broker_down", [False, True])
 async def test_wizard_confirm_publishes_provisioning_job(
-    client: AsyncClient, enqueued_jobs: list[str], monkeypatch, broker_down: bool
+    client: AsyncClient,
+    db_session: AsyncSession,
+    enqueued_jobs: list[str],
+    monkeypatch,
+    broker_down: bool,
 ) -> None:
     if broker_down:
 
@@ -343,4 +347,9 @@ async def test_wizard_confirm_publishes_provisioning_job(
     )
 
     assert conf.status_code == 200, conf.text
-    assert enqueued_jobs == ([] if broker_down else [conf.json()["provisioning_job_id"]])
+    job_id = conf.json()["provisioning_job_id"]
+    assert enqueued_jobs == ([] if broker_down else [job_id])
+    job = (
+        await db_session.execute(select(ProvisioningJob).where(ProvisioningJob.id == UUID(job_id)))
+    ).scalar_one()
+    assert job.celery_task_id == (None if broker_down else f"task-{job_id}")

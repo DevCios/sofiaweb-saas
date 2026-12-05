@@ -5,6 +5,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.core.config import settings
 from app.core.crypto import decrypt_secret_payload, encrypt_secret_payload
 from app.core.enums import OrderStatus, ProvisioningJobStatus
 from app.db.base import utc_now
@@ -561,6 +562,12 @@ async def confirm_wizard_and_queue_provisioning(
         },
     )
     await db.commit()
+
     # Publish only after commit so the worker can always see the job.
-    await enqueue_provisioning_job(job.id)
+    if settings.CELERY_AUTO_DISPATCH and job.status == ProvisioningJobStatus.QUEUED:
+        task_id = await enqueue_provisioning_job(job.id)
+        if task_id:
+            job.celery_task_id = task_id
+            await db.commit()
+
     return _build_wizard_state(order, wizard, plan_name, limits, provisioning_job_id=job.id)

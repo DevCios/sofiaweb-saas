@@ -5,6 +5,7 @@ import pytest
 import pytest_asyncio
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
+from app.core.config import settings
 from app.core.enums import UserRole
 from app.core.rate_limit import rate_limiter
 from app.core.security import create_access_token, hash_password
@@ -19,7 +20,13 @@ from app.models.user import User
 def enqueued_jobs(monkeypatch) -> list[str]:
     """Replaces the Celery publish so tests never need a Redis broker."""
     published: list[str] = []
-    monkeypatch.setattr("app.modules.provisioning.queue._publish", published.append)
+
+    def _fake_publish(job_id: str) -> str:
+        published.append(job_id)
+        return f"task-{job_id}"
+
+    monkeypatch.setattr("app.modules.provisioning.queue._publish", _fake_publish)
+    monkeypatch.setattr(settings, "CELERY_AUTO_DISPATCH", True)
     return published
 
 
