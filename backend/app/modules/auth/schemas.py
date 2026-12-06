@@ -16,6 +16,7 @@ class RegisterRequest(BaseModel):
     phone: str | None = Field(default=None, max_length=40)
     document_type: str | None = Field(default=None, max_length=20)
     document_number: str | None = Field(default=None, max_length=32)
+    turnstile_token: str = Field(min_length=1, max_length=2048)
 
 
 class LoginRequest(BaseModel):

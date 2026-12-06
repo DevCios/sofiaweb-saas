@@ -1,5 +1,6 @@
 import type {
   AdminCustomer,
+  CustomerStatus,
   AdminDashboard,
   AdminRefundResponse,
   AuditLogItem,
@@ -12,6 +13,7 @@ import type {
   OrderPaymentStatus,
   Payment,
   Plan,
+  PlanFeature,
   ProvisioningJob,
   ServerItem,
   SubdomainCheckResponse,
@@ -152,6 +154,7 @@ export const api = {
     email: string;
     password: string;
     full_name: string;
+    turnstile_token: string;
     business_name?: string;
     phone?: string;
   }) =>
@@ -265,6 +268,9 @@ export const api = {
       name: string;
       tagline: string;
       price_pen: string;
+      includes_hosting: boolean;
+      includes_email: boolean;
+      features: Array<Omit<PlanFeature, "id">>;
       is_active: boolean;
       is_featured: boolean;
     }>
@@ -278,6 +284,12 @@ export const api = {
       true
     ),
   adminCustomers: () => apiRequest<AdminCustomer[]>("/admin/customers", {}, true),
+  adminUpdateCustomerStatus: (customerId: string, status: CustomerStatus) =>
+    apiRequest<CustomerSummary>(
+      `/admin/customers/${customerId}/status`,
+      { method: "PATCH", body: JSON.stringify({ status }) },
+      true
+    ),
   adminOrders: () => apiRequest<Order[]>("/admin/orders", {}, true),
   adminPayments: () => apiRequest<Payment[]>("/admin/payments", {}, true),
   adminSyncPayment: (paymentId: string) =>

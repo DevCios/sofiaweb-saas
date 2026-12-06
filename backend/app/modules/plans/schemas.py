@@ -2,7 +2,7 @@ from datetime import datetime
 from decimal import Decimal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.core.enums import BillingCycle, PlanType
 
@@ -12,10 +12,18 @@ class PlanFeatureIn(BaseModel):
 
     feature_key: str = Field(min_length=2, max_length=64)
     label: str = Field(min_length=2, max_length=140)
-    value_int: int | None = None
+    value_int: int | None = Field(default=None, ge=0)
     value_str: str | None = Field(default=None, max_length=140)
     value_bool: bool | None = None
-    sort_order: int = 0
+    sort_order: int = Field(default=0, ge=0)
+
+    @field_validator("feature_key", "label")
+    @classmethod
+    def strip_required_text(cls, value: str) -> str:
+        normalized = value.strip()
+        if len(normalized) < 2:
+            raise ValueError("Debe contener al menos 2 caracteres no vacíos.")
+        return normalized
 
 
 class PlanFeatureOut(BaseModel):

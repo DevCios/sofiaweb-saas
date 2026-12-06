@@ -7,6 +7,7 @@ Wants=network-online.target
 Type=simple
 User=gonpe-runner
 Group=gonpe-runner
+SupplementaryGroups=gonpe_rel
 WorkingDirectory=/opt/gonpe-wp-runner
 EnvironmentFile=/etc/gonpe/wp-runner.env
 ExecStart=/opt/gonpe-wp-runner/.venv/bin/uvicorn app:app --host 10.50.0.2 --port 8450 --workers 2

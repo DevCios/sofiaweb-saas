@@ -133,7 +133,23 @@ async def admin_update_plan(
     if not plan:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Plan no encontrado.")
 
-    before = {"name": plan.name, "price_pen": str(plan.price_pen), "is_active": plan.is_active}
+    before = {
+        "name": plan.name,
+        "price_pen": str(plan.price_pen),
+        "is_active": plan.is_active,
+        "includes_hosting": plan.includes_hosting,
+        "includes_email": plan.includes_email,
+        "features": [
+            {
+                "feature_key": feature.feature_key,
+                "label": feature.label,
+                "value_int": feature.value_int,
+                "value_str": feature.value_str,
+                "value_bool": feature.value_bool,
+            }
+            for feature in plan.features
+        ],
+    }
     updates = payload.model_dump(exclude_unset=True, exclude={"features"})
     for field, value in updates.items():
         setattr(plan, field, value.strip() if isinstance(value, str) else value)
@@ -161,7 +177,23 @@ async def admin_update_plan(
         actor=admin,
         actor_ip=get_client_ip(request),
         before_state=before,
-        after_state={"name": plan.name, "price_pen": str(plan.price_pen), "is_active": plan.is_active},
+        after_state={
+            "name": plan.name,
+            "price_pen": str(plan.price_pen),
+            "is_active": plan.is_active,
+            "includes_hosting": plan.includes_hosting,
+            "includes_email": plan.includes_email,
+            "features": [
+                {
+                    "feature_key": feature.feature_key.strip(),
+                    "label": feature.label.strip(),
+                    "value_int": feature.value_int,
+                    "value_str": feature.value_str,
+                    "value_bool": feature.value_bool,
+                }
+                for feature in payload.features
+            ] if payload.features is not None else before["features"],
+        },
     )
     await db.commit()
 

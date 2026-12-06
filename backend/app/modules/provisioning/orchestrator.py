@@ -647,7 +647,13 @@ async def execute_provisioning_job(
                     "order_status": order.status.value,
                 },
             )
-            return {"notified": True, "activated_at": finish_now.isoformat()}
+            # Notification delivery is not wired yet; report that accurately instead
+            # of claiming the customer was contacted when only provisioning finished.
+            return {
+                "notified": False,
+                "notification_status": "NOT_CONFIGURED",
+                "activated_at": finish_now.isoformat(),
+            }
 
         raise RuntimeError(f"Paso de aprovisionamiento desconocido: {step_name}")
 

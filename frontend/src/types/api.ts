@@ -1,4 +1,5 @@
 export type UserRole = "SUPER_ADMIN" | "ADMIN" | "SUPPORT" | "CUSTOMER";
+export type CustomerStatus = "ACTIVE" | "SUSPENDED" | "CLOSED";
 export type PlanType = "HOSTING" | "EMAIL" | "BUNDLE";
 export type BillingCycle = "MONTHLY" | "QUARTERLY" | "SEMIANNUAL" | "ANNUAL";
 export type OrderStatus =
@@ -20,7 +21,7 @@ export interface CustomerSummary {
   document_number: string | null;
   phone: string | null;
   address: string | null;
-  status: string;
+  status: CustomerStatus;
 }
 
 export interface UserOut {

@@ -7,6 +7,7 @@ import {
   Blocks,
   CreditCard,
   Database,
+  LockKeyhole,
   FileText,
   LayoutDashboard,
   Package,
@@ -16,6 +17,7 @@ import {
   RotateCcw,
   Save,
   Server,
+  Trash2,
   UploadCloud,
   Users,
   Wrench,
@@ -31,6 +33,7 @@ import type {
   Order,
   Payment,
   Plan,
+  PlanFeature,
   ProvisioningJob,
   ServerItem,
   WpComponentType,
@@ -78,6 +81,10 @@ export default function AdminPanelPage() {
   const [notice, setNotice] = useState<string | null>(null);
   const [priceEdits, setPriceEdits] = useState<Record<string, string>>({});
   const [nameEdits, setNameEdits] = useState<Record<string, string>>({});
+  const [planFeatureEdits, setPlanFeatureEdits] = useState<Record<string, PlanFeature[]>>({});
+  const [planServiceEdits, setPlanServiceEdits] = useState<Record<string, { hosting: boolean; email: boolean }>>({});
+  const [customerStatusBusy, setCustomerStatusBusy] = useState<string | null>(null);
+  const [canManageCustomerStatus, setCanManageCustomerStatus] = useState(false);
 
   const loadAdminData = async () => {
     try {
@@ -117,16 +124,45 @@ export default function AdminPanelPage() {
       setSelectedVersions((prev) => ({ ...vers, ...prev }));
       const prices: Record<string, string> = {};
       const names: Record<string, string> = {};
+      const features: Record<string, PlanFeature[]> = {};
+      const services: Record<string, { hosting: boolean; email: boolean }> = {};
       p.forEach((pl) => {
         prices[pl.id] = pl.price_pen;
         names[pl.id] = pl.name;
+        features[pl.id] = pl.features.map((feature) => ({ ...feature }));
+        services[pl.id] = { hosting: pl.includes_hosting, email: pl.includes_email };
       });
       setPriceEdits(prices);
       setNameEdits(names);
+      setPlanFeatureEdits(features);
+      setPlanServiceEdits(services);
     } catch {
       router.replace("/login");
     } finally {
       setLoading(false);
+    }
+  };
+
+  const changeCustomerStatus = async (customer: AdminCustomer) => {
+    const nextStatus = customer.status === "ACTIVE" ? "SUSPENDED" : "ACTIVE";
+    const action = nextStatus === "SUSPENDED" ? "suspender" : "reactivar";
+    const message = nextStatus === "SUSPENDED"
+      ? `¿Suspender el acceso de ${customer.full_name}? Sus sitios y correo seguirán funcionando.`
+      : `¿Reactivar el acceso de ${customer.full_name}?`;
+    if (!window.confirm(message)) return;
+
+    setCustomerStatusBusy(customer.id);
+    setNotice(null);
+    try {
+      const updated = await api.adminUpdateCustomerStatus(customer.id, nextStatus);
+      setCustomers((current) => current.map((item) => item.id === customer.id
+        ? { ...item, status: updated.status }
+        : item));
+      setNotice(`Cliente ${action === "suspender" ? "suspendido" : "reactivado"} correctamente.`);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "No se pudo actualizar el estado del cliente.");
+    } finally {
+      setCustomerStatusBusy(null);
     }
   };
 
@@ -136,6 +172,7 @@ export default function AdminPanelPage() {
       router.replace("/login");
       return;
     }
+    setCanManageCustomerStatus(["SUPER_ADMIN", "ADMIN"].includes(user.role));
     loadAdminData();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -146,6 +183,16 @@ export default function AdminPanelPage() {
       await api.adminUpdatePlan(plan.id, {
         name: nameEdits[plan.id],
         price_pen: priceEdits[plan.id],
+        includes_hosting: planServiceEdits[plan.id]?.hosting ?? plan.includes_hosting,
+        includes_email: planServiceEdits[plan.id]?.email ?? plan.includes_email,
+        features: (planFeatureEdits[plan.id] ?? plan.features).map((feature, index) => ({
+          feature_key: feature.feature_key,
+          label: feature.label.trim(),
+          value_int: feature.value_int,
+          value_str: feature.value_str,
+          value_bool: feature.value_bool,
+          sort_order: index,
+        })),
       });
       setNotice(`Plan ${plan.code} actualizado correctamente.`);
       await loadAdminData();
@@ -402,16 +449,16 @@ export default function AdminPanelPage() {
               <div className="mb-4">
                 <h2 className="text-lg font-bold text-slate-900">Gestión de Planes Comerciales</h2>
                 <p className="text-xs text-slate-500">
-                  Edita nombres, precios en PEN y disponibilidad de los 4 planes iniciales en vivo.
+                  Edita nombre, precio, servicios incluidos, características y límites de cada plan.
                 </p>
               </div>
               <div className="space-y-4">
                 {plans.map((plan) => (
                   <div
                     key={plan.id}
-                    className="flex flex-col gap-3 rounded-xl border border-slate-200 p-4 sm:flex-row sm:items-center sm:justify-between"
+                    className="space-y-4 rounded-xl border border-slate-200 p-4"
                   >
-                    <div className="flex-1 grid gap-3 sm:grid-cols-3">
+                    <div className="grid gap-3 sm:grid-cols-[1fr_1fr_auto]">
                       <div>
                         <span className="text-[11px] font-mono text-slate-400">{plan.code}</span>
                         <input
@@ -456,6 +503,119 @@ export default function AdminPanelPage() {
                         </button>
                       </div>
                     </div>
+                    <div className="flex flex-wrap gap-4 border-t border-slate-100 pt-3 text-sm">
+                      <label className="inline-flex items-center gap-2">
+                        <input
+                          type="checkbox"
+                          checked={planServiceEdits[plan.id]?.hosting ?? plan.includes_hosting}
+                          onChange={(event) => setPlanServiceEdits((current) => ({
+                            ...current,
+                            [plan.id]: {
+                              hosting: event.target.checked,
+                              email: current[plan.id]?.email ?? plan.includes_email,
+                            },
+                          }))}
+                          className="h-4 w-4 accent-indigo-600"
+                        />
+                        WordPress / hosting incluido
+                      </label>
+                      <label className="inline-flex items-center gap-2">
+                        <input
+                          type="checkbox"
+                          checked={planServiceEdits[plan.id]?.email ?? plan.includes_email}
+                          onChange={(event) => setPlanServiceEdits((current) => ({
+                            ...current,
+                            [plan.id]: {
+                              hosting: current[plan.id]?.hosting ?? plan.includes_hosting,
+                              email: event.target.checked,
+                            },
+                          }))}
+                          className="h-4 w-4 accent-indigo-600"
+                        />
+                        Correo empresarial incluido
+                      </label>
+                    </div>
+                    <div className="border-t border-slate-100 pt-3">
+                      <div className="mb-2 flex items-center justify-between gap-3">
+                        <h3 className="text-sm font-semibold text-slate-800">Servicios y características</h3>
+                        <button
+                          type="button"
+                          onClick={() => setPlanFeatureEdits((current) => ({
+                            ...current,
+                            [plan.id]: [
+                              ...(current[plan.id] ?? plan.features),
+                              {
+                                id: `draft-${Date.now()}`,
+                                feature_key: `custom_${Date.now().toString(36)}`,
+                                label: "",
+                                value_int: null,
+                                value_str: null,
+                                value_bool: null,
+                                sort_order: (current[plan.id] ?? plan.features).length,
+                              },
+                            ],
+                          }))}
+                          className="rounded-lg border border-indigo-200 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-50"
+                        >
+                          + Agregar característica
+                        </button>
+                      </div>
+                      <p className="mb-3 text-xs text-slate-500">
+                        Se conservan las claves internas. Los límites usan la unidad indicada por su clave; por ejemplo, max_disk_mb se expresa en MB.
+                      </p>
+                      <div className="space-y-2">
+                        {(planFeatureEdits[plan.id] ?? plan.features).map((feature, index) => (
+                          <div key={feature.id} className="grid gap-2 rounded-lg bg-slate-50 p-2 sm:grid-cols-[minmax(0,1fr)_150px_auto]">
+                            <div>
+                              <input
+                                type="text"
+                                value={feature.label}
+                                aria-label="Descripción de la característica"
+                                onChange={(event) => setPlanFeatureEdits((current) => ({
+                                  ...current,
+                                  [plan.id]: (current[plan.id] ?? plan.features).map((item, itemIndex) =>
+                                    itemIndex === index ? { ...item, label: event.target.value } : item
+                                  ),
+                                }))}
+                                placeholder="Ej.: Hasta 10 buzones empresariales"
+                                className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-2 text-sm"
+                              />
+                              <span className="mt-1 block font-mono text-[10px] text-slate-400">{feature.feature_key}</span>
+                            </div>
+                            <input
+                              type="number"
+                              min="0"
+                              value={feature.value_int ?? ""}
+                              aria-label="Límite numérico interno"
+                              onChange={(event) => setPlanFeatureEdits((current) => ({
+                                ...current,
+                                [plan.id]: (current[plan.id] ?? plan.features).map((item, itemIndex) =>
+                                  itemIndex === index
+                                    ? { ...item, value_int: event.target.value === "" ? null : Number(event.target.value) }
+                                    : item
+                                ),
+                              }))}
+                              placeholder="Límite numérico"
+                              className="rounded-md border border-slate-300 bg-white px-2.5 py-2 text-sm"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setPlanFeatureEdits((current) => ({
+                                ...current,
+                                [plan.id]: (current[plan.id] ?? plan.features).filter((_, itemIndex) => itemIndex !== index),
+                              }))}
+                              aria-label="Quitar característica"
+                              className="rounded-md border border-rose-200 px-3 py-2 text-rose-700 hover:bg-rose-50"
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </button>
+                          </div>
+                        ))}
+                        {(planFeatureEdits[plan.id] ?? plan.features).length === 0 && (
+                          <p className="rounded-lg bg-slate-50 p-3 text-sm text-slate-500">Este plan no tiene características publicadas.</p>
+                        )}
+                      </div>
+                    </div>
                   </div>
                 ))}
               </div>
@@ -474,6 +634,7 @@ export default function AdminPanelPage() {
                       <th className="py-2 pr-4">Correo</th>
                       <th className="py-2 pr-4">Negocio</th>
                       <th className="py-2">Estado</th>
+                      <th className="py-2 text-right">Acción</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -484,9 +645,32 @@ export default function AdminPanelPage() {
                         <td className="py-3 pr-4 text-slate-600">{c.email}</td>
                         <td className="py-3 pr-4 text-slate-600">{c.business_name || "-"}</td>
                         <td className="py-3">
-                          <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-semibold text-emerald-800">
-                            {c.status}
+                          <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                            c.status === "ACTIVE"
+                              ? "bg-emerald-100 text-emerald-800"
+                              : c.status === "SUSPENDED"
+                                ? "bg-amber-100 text-amber-800"
+                                : "bg-slate-100 text-slate-700"
+                          }`}>
+                            {c.status === "ACTIVE" ? "Activo" : c.status === "SUSPENDED" ? "Suspendido" : "Cerrado"}
                           </span>
+                        </td>
+                        <td className="py-3 text-right">
+                          {canManageCustomerStatus && c.status !== "CLOSED" && (
+                            <button
+                              type="button"
+                              onClick={() => void changeCustomerStatus(c)}
+                              disabled={customerStatusBusy === c.id}
+                              className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition disabled:cursor-wait disabled:opacity-50 ${
+                                c.status === "ACTIVE"
+                                  ? "border-amber-200 text-amber-800 hover:bg-amber-50"
+                                  : "border-emerald-200 text-emerald-800 hover:bg-emerald-50"
+                              }`}
+                            >
+                              <LockKeyhole className="h-3.5 w-3.5" />
+                              {customerStatusBusy === c.id ? "Guardando…" : c.status === "ACTIVE" ? "Suspender" : "Reactivar"}
+                            </button>
+                          )}
                         </td>
                       </tr>
                     ))}

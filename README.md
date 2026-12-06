@@ -10,6 +10,8 @@ Plataforma comercial de autoservicio para contratar subdominios bajo `gon.pe`, h
 
 Consulta el blueprint completo de Fase 0 en [docs/architecture/phase0-blueprint.md](docs/architecture/phase0-blueprint.md) y la guía de despliegue en producción (2 VPS) en [deploy/RUNBOOK_PRODUCCION.md](deploy/RUNBOOK_PRODUCCION.md).
 
+El estado real de implementación y las brechas conocidas están en [docs/STATUS_IMPLEMENTACION.md](docs/STATUS_IMPLEMENTACION.md). El blueprint documenta la propuesta original y no representa por sí solo el avance actual.
+
 ## Estructura del Repositorio
 
 ```text

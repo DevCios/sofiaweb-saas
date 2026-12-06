@@ -8,7 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.core.enums import UserRole
+from app.core.enums import CustomerStatus, UserRole
 from app.core.security import decode_token
 from app.db.session import get_db
 from app.models.user import Customer, User
@@ -103,6 +103,15 @@ async def get_current_user(
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Usuario inactivo o no encontrado.",
+        )
+    if (
+        user.role == UserRole.CUSTOMER
+        and user.customer
+        and user.customer.status != CustomerStatus.ACTIVE
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="La cuenta de cliente está suspendida o cerrada. Contacta a soporte.",
         )
     return user
 

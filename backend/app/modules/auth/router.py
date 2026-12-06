@@ -16,6 +16,11 @@ from app.core.security import (
     hash_password,
     verify_password,
 )
+from app.integrations.turnstile.client import (
+    TurnstileRejected,
+    TurnstileUnavailable,
+    verify_turnstile_token,
+)
 from app.db.base import utc_now
 from app.db.session import get_db
 from app.models.user import Customer, User
@@ -41,6 +46,19 @@ async def register(
     request: Request,
     db: AsyncSession = Depends(get_db),
 ) -> TokenResponse:
+    try:
+        await verify_turnstile_token(payload.turnstile_token)
+    except TurnstileRejected:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="No se pudo validar la verificación anti-bots. Inténtalo nuevamente.",
+        )
+    except TurnstileUnavailable:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="La verificación de seguridad no está disponible. Inténtalo en unos momentos.",
+        )
+
     email_normalized = payload.email.strip().lower()
     existing = await db.execute(select(User).where(User.email == email_normalized))
     if existing.scalar_one_or_none():
@@ -116,6 +134,15 @@ async def login(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="La cuenta se encuentra deshabilitada.",
         )
+    if (
+        user.role == UserRole.CUSTOMER
+        and user.customer
+        and user.customer.status != CustomerStatus.ACTIVE
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="La cuenta de cliente está suspendida o cerrada. Contacta a soporte.",
+        )
 
     user.last_login_at = utc_now()
     await record_audit(
@@ -166,6 +193,15 @@ async def refresh_token(
     user = (await db.execute(stmt)).scalar_one_or_none()
     if not user:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Usuario no disponible.")
+    if (
+        user.role == UserRole.CUSTOMER
+        and user.customer
+        and user.customer.status != CustomerStatus.ACTIVE
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="La cuenta de cliente está suspendida o cerrada. Contacta a soporte.",
+        )
 
     return TokenResponse(
         access_token=create_access_token(user.id, user.role.value),

@@ -15,6 +15,7 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import re
+import shutil
 import subprocess
 import tempfile
 from typing import Any, Literal
@@ -121,7 +122,26 @@ def _link_tenant_shared_layout(
             if entry.name in SHARED_CORE_SKIP_ENTRIES:
                 continue
             dest = docroot / entry.name
-            if dest.is_symlink() or dest.is_file():
+            if dest.is_dir() and not dest.is_symlink():
+                # Older per-tenant WordPress installs have real wp-admin and
+                # wp-includes directories. Move these core-owned directories
+                # aside so the shared release can take their paths, then remove
+                # the old copies only after the symlink has been installed.
+                backup_dir = Path(tempfile.mkdtemp(prefix=".gonpe-core-", dir=str(docroot)))
+                backup_dir.rmdir()
+                os.replace(dest, backup_dir)
+                try:
+                    _atomic_symlink(core_channel_link / entry.name, dest)
+                except Exception:
+                    if dest.is_symlink() or dest.is_file():
+                        dest.unlink()
+                    elif dest.is_dir():
+                        shutil.rmtree(dest)
+                    os.replace(backup_dir, dest)
+                    raise
+                else:
+                    shutil.rmtree(backup_dir)
+            elif dest.is_symlink() or dest.is_file():
                 _atomic_symlink(core_channel_link / entry.name, dest)
             elif not dest.exists():
                 _atomic_symlink(core_channel_link / entry.name, dest)
@@ -694,6 +714,9 @@ async def wp_verify(payload: WpVerifyRequest) -> dict[str, Any]:
 def stage_core_release(payload: CoreStageRequest) -> dict[str, Any]:
     target_dir = get_releases_root() / "core" / payload.version
     target_dir.mkdir(parents=True, exist_ok=True)
+    # WP-CLI runs as WP_RELEASE_SYSTEM_USER while the runner creates the directory.
+    # The bootstrap makes this tree setgid and group-writable for that release user.
+    target_dir.chmod(0o2775)
     run_release_wp_cli(
         target_dir,
         [

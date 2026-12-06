@@ -20,6 +20,9 @@ mkdir -p \
   "${RELEASES_ROOT}/mu-plugins/channels/canary" \
   "${RELEASES_ROOT}/mu-plugins/channels/stable"
 
+# Ensure new release directories inherit the release group.
+usermod -a -G "${RELEASE_USER}" "${RUNNER_USER}"
+
 echo "[3/5] Instalando mu-plugin gonpe-guard.php en canales canary y stable..."
 GUARD_SRC="${RUNNER_DIR}/mu-plugins/gonpe-guard.php"
 if [[ ! -f "${GUARD_SRC}" ]]; then
@@ -35,7 +38,7 @@ fi
 
 echo "[4/5] Aplicando permisos read-only para tenants (755/644, dueño ${RUNNER_USER}:${RELEASE_USER})..."
 chown -R "${RUNNER_USER}:${RELEASE_USER}" "${RELEASES_ROOT}"
-find "${RELEASES_ROOT}" -type d -exec chmod 775 {} +
+find "${RELEASES_ROOT}" -type d -exec chmod 2775 {} +
 find "${RELEASES_ROOT}" -type f -exec chmod 644 {} +
 
 echo "[5/5] Configurando sudoers restringido exclusivamente a /usr/local/bin/wp..."
@@ -49,6 +52,7 @@ visudo -cf "${SUDOERS_FILE}"
 
 echo ""
 echo "Bootstrap de WordPress compartido completado."
+echo "Reinicia el runner para aplicar el grupo suplementario: systemctl restart gonpe-wp-runner"
 echo "Siguiente paso en OpenLiteSpeed / PHP:"
 echo "  - Incluir '${RELEASES_ROOT}' en open_basedir para que los tenants lean el Core y plugins base."
 echo "  - Instalar / habilitar gonpe-wp-runner.service y promover la primera versión de Core y plugins base desde /admin."

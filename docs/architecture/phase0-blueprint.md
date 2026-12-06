@@ -1,5 +1,7 @@
 # GON.PE — Fase 0: Auditoría Inicial y Blueprint de Arquitectura
 
+> **Nota de vigencia:** Este archivo conserva el blueprint y la auditoría originales. Las referencias a un repositorio vacío y a “Fase 0 actual” describen el estado de aquella auditoría, no el código presente. Para el avance actualizado, consultar [STATUS_IMPLEMENTACION.md](../STATUS_IMPLEMENTACION.md).
+
 > [!IMPORTANT]
 > **Estado de la Fase 0:** Documento de arquitectura listo para revisión y aprobación. **No se ha modificado ningún archivo del repositorio ni se ha escrito código de producción**, cumpliendo estrictamente con las reglas de Fase 0.
 

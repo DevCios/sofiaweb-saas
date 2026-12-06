@@ -2,23 +2,106 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Globe, UserPlus } from "lucide-react";
 
 import { api, getCheckoutDraft, saveSession } from "@/lib/api";
 
+type TurnstileOptions = {
+  sitekey: string;
+  action: string;
+  callback: (token: string) => void;
+  "expired-callback": () => void;
+  "error-callback": () => void;
+};
+
+declare global {
+  interface Window {
+    turnstile?: {
+      render: (container: HTMLElement, options: TurnstileOptions) => string;
+      reset: (widgetId?: string) => void;
+      remove: (widgetId: string) => void;
+    };
+  }
+}
+
 export default function RegisterPage() {
   const router = useRouter();
+  const turnstileSiteKey = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY || "";
+  const turnstileContainer = useRef<HTMLDivElement>(null);
+  const turnstileWidgetId = useRef<string | null>(null);
   const [fullName, setFullName] = useState("");
   const [businessName, setBusinessName] = useState("");
   const [phone, setPhone] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [turnstileToken, setTurnstileToken] = useState("");
+  const [turnstileMessage, setTurnstileMessage] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (!turnstileSiteKey || !turnstileContainer.current) return;
+
+    const scriptSelector = "script[data-gonpe-turnstile]";
+    let script = document.querySelector<HTMLScriptElement>(scriptSelector);
+    const shouldAppendScript = !script;
+    if (!script) {
+      script = document.createElement("script");
+      script.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
+      script.async = true;
+      script.defer = true;
+      script.dataset.gonpeTurnstile = "true";
+    }
+
+    const renderWidget = () => {
+      if (!window.turnstile || !turnstileContainer.current || turnstileWidgetId.current) return;
+      turnstileWidgetId.current = window.turnstile.render(turnstileContainer.current, {
+        sitekey: turnstileSiteKey,
+        action: "register",
+        callback: (token) => {
+          setTurnstileToken(token);
+          setTurnstileMessage(null);
+        },
+        "expired-callback": () => {
+          setTurnstileToken("");
+          setTurnstileMessage("La verificación expiró. Completa el desafío nuevamente.");
+        },
+        "error-callback": () => {
+          setTurnstileToken("");
+          setTurnstileMessage("No se pudo cargar la verificación. Revisa tu conexión e inténtalo otra vez.");
+        },
+      });
+    };
+    const handleScriptError = () => {
+      setTurnstileMessage("No se pudo conectar con la verificación anti-bots. Inténtalo más tarde.");
+    };
+
+    script.addEventListener("load", renderWidget);
+    script.addEventListener("error", handleScriptError);
+    if (window.turnstile) renderWidget();
+    else if (shouldAppendScript) document.head.appendChild(script);
+
+    return () => {
+      script?.removeEventListener("load", renderWidget);
+      script?.removeEventListener("error", handleScriptError);
+      if (turnstileWidgetId.current && window.turnstile) {
+        window.turnstile.remove(turnstileWidgetId.current);
+        turnstileWidgetId.current = null;
+      }
+    };
+  }, [turnstileSiteKey]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!turnstileSiteKey) {
+      setError("La verificación anti-bots no está configurada. Contacta al administrador.");
+      return;
+    }
+    if (!turnstileToken) {
+      setError("Completa la verificación anti-bots para crear tu cuenta.");
+      return;
+    }
     setLoading(true);
     setError(null);
     try {
@@ -28,6 +111,7 @@ export default function RegisterPage() {
         phone: phone || undefined,
         email,
         password,
+        turnstile_token: turnstileToken,
       });
       saveSession(data);
       if (getCheckoutDraft()) {
@@ -37,6 +121,8 @@ export default function RegisterPage() {
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "No se pudo crear la cuenta.");
+      setTurnstileToken("");
+      if (turnstileWidgetId.current) window.turnstile?.reset(turnstileWidgetId.current);
     } finally {
       setLoading(false);
     }
@@ -133,9 +219,29 @@ export default function RegisterPage() {
             />
           </div>
 
+          <div className="space-y-2" aria-live="polite">
+            {turnstileSiteKey ? (
+              <>
+                <div className="flex justify-center">
+                  <div ref={turnstileContainer} />
+                </div>
+                <p className="text-center text-xs text-slate-500">
+                  Completa la verificación para proteger el registro contra bots.
+                </p>
+                {turnstileMessage && (
+                  <p className="text-center text-xs text-rose-600">{turnstileMessage}</p>
+                )}
+              </>
+            ) : (
+              <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                La verificación anti-bots no está configurada; el registro está deshabilitado.
+              </p>
+            )}
+          </div>
+
           <button
             type="submit"
-            disabled={loading}
+            disabled={loading || !turnstileSiteKey || !turnstileToken}
             className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50 transition"
           >
             <UserPlus className="h-4 w-4" />

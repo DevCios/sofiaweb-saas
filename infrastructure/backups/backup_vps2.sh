@@ -21,7 +21,7 @@ mysqldump --all-databases --single-transaction --quick > "${TMP_DIR}/mariadb_all
 tar -czf - \
   -C "${TMP_DIR}" mariadb_all.sql \
   -C / home \
-  -C / mailu \
+  -C / mailu opt/gonpe/wp-releases \
   | openssl enc -aes-256-cbc -pbkdf2 -iter 100000 -salt -pass env:BACKUP_PASSPHRASE -out "${OUT_FILE}"
 
 CHECKSUM="$(sha256sum "${OUT_FILE}" | awk '{print $1}')"

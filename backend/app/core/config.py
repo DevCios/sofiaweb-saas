@@ -36,6 +36,10 @@ class Settings(BaseSettings):
     RATE_LIMIT_AUTH_PER_MINUTE: int = 30
     RATE_LIMIT_SUBDOMAIN_PER_MINUTE: int = 60
 
+    TURNSTILE_SECRET_KEY: str = ""
+    TURNSTILE_EXPECTED_ACTION: str = "register"
+    TURNSTILE_EXPECTED_HOSTNAME: str = ""
+
     # Set true in production VPS 1 so confirming the wizard dispatches Celery immediately
     CELERY_AUTO_DISPATCH: bool = False
 
@@ -64,6 +68,9 @@ class Settings(BaseSettings):
         wizard_key = self.WIZARD_ENCRYPTION_KEY.strip()
         if len(wizard_key) < 32 or wizard_key.startswith("CHANGE_ME"):
             weak.append("WIZARD_ENCRYPTION_KEY")
+        turnstile_key = self.TURNSTILE_SECRET_KEY.strip()
+        if not turnstile_key or turnstile_key.startswith("CHANGE_ME"):
+            weak.append("TURNSTILE_SECRET_KEY")
         if weak:
             raise ValueError(
                 f"Secretos ausentes o de ejemplo en producción: {', '.join(weak)}."
