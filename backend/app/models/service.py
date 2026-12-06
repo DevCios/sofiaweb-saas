@@ -71,6 +71,7 @@ class HostingService(UUIDPrimaryKeyMixin, TimestampMixin, SoftDeleteMixin, Base)
         nullable=False,
         index=True,
     )
+    site_mode: Mapped[str] = mapped_column(String(16), default="WORDPRESS", nullable=False)
     cyberpanel_user: Mapped[str | None] = mapped_column(String(64), nullable=True)
     cyberpanel_package: Mapped[str | None] = mapped_column(String(64), nullable=True)
     db_name: Mapped[str | None] = mapped_column(String(64), nullable=True)

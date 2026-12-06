@@ -92,10 +92,10 @@ async function apiRequest<T>(
   options: RequestInit = {},
   auth = false
 ): Promise<T> {
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-    ...(options.headers as Record<string, string> | undefined),
-  };
+  const headers: Record<string, string> = { ...(options.headers as Record<string, string> | undefined) };
+  if (!(typeof FormData !== "undefined" && options.body instanceof FormData)) {
+    headers["Content-Type"] = headers["Content-Type"] || "application/json";
+  }
 
   if (auth) {
     const token = getAccessToken();
@@ -222,6 +222,11 @@ export const api = {
       },
       true
     ),
+  uploadStaticSite: (orderId: string, archive: File) => {
+    const body = new FormData();
+    body.append("archive", archive);
+    return apiRequest<WizardState>(`/orders/${orderId}/wizard/static-site`, { method: "POST", body }, true);
+  },
   saveWizardEmail: (orderId: string, payload: Record<string, unknown>) =>
     apiRequest<WizardState>(
       `/orders/${orderId}/wizard/email`,

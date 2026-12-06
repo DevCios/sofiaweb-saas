@@ -175,7 +175,10 @@ def _build_wizard_state(
             total_allocated_mb=sum(m.quota_mb for m in mboxes),
         )
 
-    is_wp_ready = (not limits.includes_hosting) or (wp_out is not None and wp_out.has_admin_password)
+    site_mode = wizard.site_mode or "WORDPRESS"
+    is_wp_ready = (not limits.includes_hosting) or (
+        bool(wizard.static_site_meta) if site_mode == "STATIC" else (wp_out is not None and wp_out.has_admin_password)
+    )
     is_email_ready = (not limits.includes_email) or (
         email_out is not None
         and len(email_out.mailboxes) >= 1
@@ -195,6 +198,9 @@ def _build_wizard_state(
         subdomain_fqdn=order.subdomain_fqdn,
         plan_name=plan_name,
         plan_limits=limits,
+        site_mode=site_mode,
+        static_site_ready=bool(wizard.static_site_meta),
+        static_site_file_count=(wizard.static_site_meta or {}).get("file_count"),
         current_step=wizard.current_step,
         wp_config=wp_out,
         email_config=email_out,
@@ -275,6 +281,8 @@ async def save_wordpress_step(
         "social_links": payload.social_links.model_dump(),
         "wp_admin_user": payload.wp_admin_user,
     }
+    wizard.site_mode = "WORDPRESS"
+    wizard.static_site_meta = None
     wizard.encrypted_secrets = encrypt_secret_payload(secrets_bag)
     wizard.current_step = "EMAIL" if limits.includes_email else "CONFIRM"
 
@@ -290,6 +298,64 @@ async def save_wordpress_step(
             "template_slug": payload.template_slug,
             "wp_admin_user": payload.wp_admin_user,
         },
+    )
+    await db.commit()
+    return _build_wizard_state(order, wizard, plan_name, limits)
+
+
+async def save_static_site_step(
+    db: AsyncSession,
+    *,
+    order_id: UUID,
+    archive: bytes,
+    filename: str,
+    customer: Customer,
+    actor: User,
+    actor_ip: str | None = None,
+) -> WizardStateOut:
+    """Stage a static site ZIP on VPS 2 after validating the paid order."""
+    order = await _load_customer_order(db, order_id, customer)
+    _assert_wizard_accessible(order)
+    plan_name, limits = extract_plan_limits(order)
+    if not limits.includes_hosting:
+        raise HTTPException(status_code=400, detail="El plan contratado no incluye hosting web.")
+    if len(archive) > 25 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="El ZIP no puede superar 25 MB.")
+    wizard = await _get_or_create_wizard(db, order, limits)
+    if wizard.confirmed_at is not None:
+        raise HTTPException(status_code=409, detail="La configuración ya fue confirmada.")
+    if not filename.lower().endswith(".zip"):
+        raise HTTPException(status_code=422, detail="Sube un archivo ZIP con el sitio estático.")
+
+    from app.integrations.wordpress import WordPressClient
+
+    try:
+        staged = await WordPressClient().stage_static_site(
+            order_id=str(order.id), filename=filename, archive=archive
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail=f"No se pudo validar el ZIP: {exc}") from exc
+
+    wizard.site_mode = "STATIC"
+    wizard.wp_config = None
+    secrets_bag = decrypt_secret_payload(wizard.encrypted_secrets)
+    secrets_bag.pop("wp_admin_password", None)
+    wizard.encrypted_secrets = encrypt_secret_payload(secrets_bag) if secrets_bag else None
+    wizard.static_site_meta = {
+        "order_id": str(order.id),
+        "file_count": int(staged["file_count"]),
+        "total_size": int(staged["total_size"]),
+        "root_index": True,
+    }
+    wizard.current_step = "EMAIL" if limits.includes_email else "CONFIRM"
+    await record_audit(
+        db,
+        action="wizard.save_static_site",
+        resource_type="wizard_configuration",
+        resource_id=wizard.id,
+        actor=actor,
+        actor_ip=actor_ip,
+        after_state={"order_ref": order.order_ref, **wizard.static_site_meta},
     )
     await db.commit()
     return _build_wizard_state(order, wizard, plan_name, limits)
@@ -442,21 +508,18 @@ async def save_email_step(
     return _build_wizard_state(order, wizard, plan_name, limits)
 
 
-def _build_provisioning_step_names(limits: PlanLimitsOut) -> list[str]:
+def _build_provisioning_step_names(limits: PlanLimitsOut, wizard: WizardConfiguration) -> list[str]:
     steps = [
         "validate_paid_order",
         "confirm_subdomain_ownership",
         "create_base_dns_records",
     ]
     if limits.includes_hosting:
-        steps.extend(
-            [
-                "create_cyberpanel_site",
-                "create_mariadb_database",
-                "install_wordpress_wpcli",
-                "configure_wordpress_site",
-            ]
-        )
+        steps.append("create_cyberpanel_site")
+        if wizard.site_mode == "STATIC":
+            steps.append("publish_static_site")
+        else:
+            steps.extend(["create_mariadb_database", "install_wordpress_wpcli", "configure_wordpress_site"])
     if limits.includes_email:
         steps.extend(
             [
@@ -506,7 +569,7 @@ async def confirm_wizard_and_queue_provisioning(
     if not preview.is_wordpress_ready:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="Falta completar la configuración de WordPress antes de confirmar.",
+            detail="Falta completar la configuración del sitio web antes de confirmar.",
         )
     if not preview.is_email_ready:
         raise HTTPException(
@@ -536,7 +599,7 @@ async def confirm_wizard_and_queue_provisioning(
         db.add(job)
         await db.flush()
 
-        for idx, step_name in enumerate(_build_provisioning_step_names(limits), start=1):
+        for idx, step_name in enumerate(_build_provisioning_step_names(limits, wizard), start=1):
             db.add(
                 ProvisioningJobStep(
                     job_id=job.id,

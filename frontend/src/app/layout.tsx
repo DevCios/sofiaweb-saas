@@ -2,9 +2,9 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "GON.PE — Subdominios, Hosting WordPress y Correo Empresarial",
+  title: "GON.PE — Subdominios, Hosting Web y Correo Empresarial",
   description:
-    "Contrata tu subdominio bajo gon.pe, hosting WordPress optimizado y correo empresarial con aprovisionamiento automatizado.",
+    "Contrata tu subdominio bajo gon.pe, elige WordPress o publica tu propio sitio estático y administra tu correo empresarial.",
 };
 
 export default function RootLayout({

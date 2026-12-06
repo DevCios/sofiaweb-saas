@@ -299,6 +299,9 @@ export interface WizardState {
   subdomain_fqdn: string;
   plan_name: string;
   plan_limits: PlanLimits;
+  site_mode: "WORDPRESS" | "STATIC";
+  static_site_ready: boolean;
+  static_site_file_count: number | null;
   current_step: string;
   wp_config: WordPressConfig | null;
   email_config: EmailConfigOut | null;
@@ -342,6 +345,7 @@ export interface HostingService {
   subdomain_id: string;
   subdomain_fqdn: string;
   status: string;
+  site_mode: "WORDPRESS" | "STATIC";
   wp_admin_user: string | null;
   wp_site_title: string | null;
   wp_theme: string | null;

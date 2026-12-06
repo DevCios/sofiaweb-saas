@@ -46,6 +46,28 @@ class WordPressClient:
                 )
             return resp.json()
 
+    async def stage_static_site(self, *, order_id: str, filename: str, archive: bytes) -> dict[str, Any]:
+        async with httpx.AsyncClient(
+            base_url=self.config.base_url,
+            timeout=120.0,
+            transport=self._transport,
+        ) as client:
+            resp = await client.post(
+                f"/static/stage/{order_id}",
+                headers={"Authorization": f"Bearer {self.config.WP_RUNNER_API_TOKEN.strip()}"},
+                files={"archive": (filename, archive, "application/zip")},
+            )
+            if resp.status_code not in (200, 201):
+                raise WordPressProvisionError(f"VPS2 rechazó el ZIP ({resp.status_code}): {resp.text[:250]}")
+            return resp.json()
+
+    async def publish_static_site(self, *, order_id: str, domain_name: str, system_user: str) -> dict[str, Any]:
+        return await self._post(
+            "/static/publish",
+            {"order_id": order_id, "domain_name": domain_name, "system_user": system_user},
+            timeout=120.0,
+        )
+
     async def install_wordpress(
         self,
         *,

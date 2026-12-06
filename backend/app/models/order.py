@@ -198,6 +198,8 @@ class WizardConfiguration(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         index=True,
     )
     current_step: Mapped[str] = mapped_column(String(40), default="WORDPRESS", nullable=False)
+    site_mode: Mapped[str] = mapped_column(String(16), default="WORDPRESS", nullable=False)
+    static_site_meta: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     wp_config: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     email_config_meta: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     encrypted_secrets: Mapped[str | None] = mapped_column(Text, nullable=True)

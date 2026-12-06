@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_client_ip, get_current_customer, get_current_user
@@ -18,6 +18,7 @@ from app.modules.wizard.service import (
     confirm_wizard_and_queue_provisioning,
     get_wizard_state,
     save_email_step,
+    save_static_site_step,
     save_wordpress_step,
 )
 
@@ -54,6 +55,29 @@ async def update_wizard_wordpress(
         db,
         order_id=order_id,
         payload=payload,
+        customer=customer,
+        actor=current_user,
+        actor_ip=get_client_ip(request),
+    )
+
+
+@router.post("/orders/{order_id}/wizard/static-site", response_model=WizardStateOut)
+async def upload_static_site(
+    order_id: UUID,
+    request: Request,
+    archive: UploadFile = File(...),
+    current_user: User = Depends(get_current_user),
+    customer: Customer = Depends(get_current_customer),
+    db: AsyncSession = Depends(get_db),
+) -> WizardStateOut:
+    content = await archive.read(25 * 1024 * 1024 + 1)
+    if len(content) > 25 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="El ZIP no puede superar 25 MB.")
+    return await save_static_site_step(
+        db,
+        order_id=order_id,
+        archive=content,
+        filename=archive.filename or "site.zip",
         customer=customer,
         actor=current_user,
         actor_ip=get_client_ip(request),

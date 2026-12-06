@@ -327,6 +327,8 @@ async def execute_provisioning_job(
                     subdomain_id=sd.id,
                     server_id=srv.id if srv else None,
                     status=ServiceStatus.PROVISIONING,
+                    site_mode=wizard.site_mode if wizard else "WORDPRESS",
+                    wp_shared_core=(wizard.site_mode != "STATIC") if wizard else True,
                     cyberpanel_user=cp_user,
                     cyberpanel_package=providers.cyberpanel.config.CYBERPANEL_DEFAULT_PACKAGE,
                     wp_admin_user=(wizard.wp_config or {}).get("wp_admin_user") if wizard else None,
@@ -422,6 +424,17 @@ async def execute_provisioning_job(
                 smtp_password=smtp_password,
             )
             return {"configured": True, "theme": wizard.wp_config["template_slug"], "wp_result": res}
+
+        if step_name == "publish_static_site":
+            hs = await get_hosting_service()
+            if not wizard or not wizard.static_site_meta or wizard.static_site_meta.get("order_id") != str(order.id):
+                raise RuntimeError("No hay un paquete estático validado para este pedido.")
+            res = await providers.wordpress.publish_static_site(
+                order_id=str(order.id),
+                domain_name=fqdn,
+                system_user=hs.cyberpanel_user or "",
+            )
+            return {"published": True, "domain": fqdn, **res}
 
         if step_name == "create_mailu_domain":
             sd = await get_subdomain()

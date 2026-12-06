@@ -16,7 +16,7 @@ RestartSec=5
 PrivateTmp=true
 ProtectHome=false
 ProtectSystem=full
-ReadWritePaths=/opt/gonpe/wp-releases /home
+ReadWritePaths=/opt/gonpe/wp-releases /opt/gonpe/static-staging /home
 
 [Install]
 WantedBy=multi-user.target

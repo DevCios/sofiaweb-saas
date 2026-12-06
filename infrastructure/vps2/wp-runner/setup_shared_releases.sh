@@ -20,6 +20,12 @@ mkdir -p \
   "${RELEASES_ROOT}/mu-plugins/channels/canary" \
   "${RELEASES_ROOT}/mu-plugins/channels/stable"
 
+STATIC_STAGING_ROOT="${STATIC_SITE_STAGING_DIR:-/opt/gonpe/static-staging}"
+mkdir -p "${STATIC_STAGING_ROOT}"
+chown "${RUNNER_USER}:${RUNNER_USER}" "${STATIC_STAGING_ROOT}"
+chmod 0750 "${STATIC_STAGING_ROOT}"
+install -o root -g root -m 0755 "${RUNNER_DIR}/gonpe-static-publish" /usr/local/bin/gonpe-static-publish
+
 # Ensure new release directories inherit the release group.
 usermod -a -G "${RELEASE_USER}" "${RUNNER_USER}"
 
@@ -46,6 +52,7 @@ cat > "${SUDOERS_FILE}" <<EOF
 # GON.PE WP-CLI Runner: permite ejecutar únicamente WP-CLI sin shell arbitrario
 Defaults:${RUNNER_USER} !requiretty
 ${RUNNER_USER} ALL=(ALL) NOPASSWD: /usr/local/bin/wp *
+${RUNNER_USER} ALL=(root) NOPASSWD: /usr/local/bin/gonpe-static-publish *
 EOF
 chmod 440 "${SUDOERS_FILE}"
 visudo -cf "${SUDOERS_FILE}"

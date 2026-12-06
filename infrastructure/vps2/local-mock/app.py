@@ -1,6 +1,9 @@
 """Local-only simulator for VPS 2 provider APIs. Not for production use."""
 
 from typing import Any
+from uuid import UUID
+import io
+import zipfile
 
 from fastapi import FastAPI, Header, HTTPException, Request, Response
 
@@ -21,6 +24,7 @@ zones: dict[str, dict[str, Any]] = {
 }
 mail_domains: dict[str, dict[str, Any]] = {}
 mail_users: dict[str, dict[str, Any]] = {}
+static_staged: dict[str, dict[str, Any]] = {}
 
 
 def require_header(value: str | None, expected: str, label: str) -> None:
@@ -74,6 +78,38 @@ async def create_website(request: Request) -> dict[str, Any]:
 async def create_database(request: Request) -> dict[str, Any]:
     body = await request.json()
     return {"createDBStatus": 1, "database": body.get("dbName"), "message": "simulated"}
+
+
+@app.post("/static/stage/{order_id}")
+async def stage_static_site(order_id: str, request: Request, authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    require_header(authorization, WP_RUNNER_TOKEN, "WP Runner")
+    UUID(order_id)
+    form = await request.form()
+    archive = form.get("archive")
+    content = await archive.read() if archive else b""
+    try:
+        with zipfile.ZipFile(io.BytesIO(content)) as zf:
+            names = [item.filename for item in zf.infolist() if not item.is_dir()]
+            if "index.html" not in names or len(names) > 2000 or sum(zf.getinfo(name).file_size for name in names) > 100 * 1024 * 1024:
+                raise HTTPException(status_code=422, detail="ZIP inválido")
+            if any(name.startswith("/") or ".." in name.split("/") or name.lower().endswith((".php", ".php3", ".php4", ".php5", ".php7", ".php8", ".phtml", ".cgi", ".fcgi", ".py", ".sh", ".jsp", ".asp", ".aspx", ".shtml")) for name in names):
+                raise HTTPException(status_code=422, detail="ZIP no permitido")
+    except zipfile.BadZipFile as exc:
+        raise HTTPException(status_code=422, detail="ZIP inválido") from exc
+    if not content.startswith(b"PK"):
+        raise HTTPException(status_code=422, detail="ZIP inválido")
+    static_staged[order_id] = {"file_count": len(names), "total_size": sum(zf.getinfo(name).file_size for name in names)}
+    return {"order_id": order_id, **static_staged[order_id]}
+
+
+@app.post("/static/publish")
+async def publish_static_site(request: Request, authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    require_header(authorization, WP_RUNNER_TOKEN, "WP Runner")
+    payload = await request.json()
+    staged = static_staged.pop(payload["order_id"], None)
+    if not staged:
+        raise HTTPException(status_code=404, detail="No staged static archive")
+    return {"published": True, "domain": payload["domain_name"], "detail": "simulated"}
 
 
 @app.post("/api/issueSSL")

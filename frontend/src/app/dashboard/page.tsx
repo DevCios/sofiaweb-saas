@@ -591,9 +591,9 @@ export default function ClientDashboardPage() {
 
           {tab === "web" && (
             <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-4">
-              <h2 className="text-lg font-bold text-slate-900">Mis páginas web (WordPress)</h2>
+              <h2 className="text-lg font-bold text-slate-900">Mis sitios web</h2>
               {services.hosting_services.length === 0 ? (
-                <p className="text-sm text-slate-500">No tienes sitios WordPress aprovisionados todavía.</p>
+                <p className="text-sm text-slate-500">Todavía no tienes sitios web aprovisionados.</p>
               ) : (
                 <div className="grid gap-4 sm:grid-cols-2">
                   {services.hosting_services.map((hs) => (
@@ -612,8 +612,8 @@ export default function ClientDashboardPage() {
                         </span>
                       </div>
                       <p className="text-xs text-slate-600">
-                        Sitio: <strong>{hs.wp_site_title || "-"}</strong> • Plantilla:{" "}
-                        <code>{hs.wp_theme || "-"}</code>
+                        Modalidad: <strong>{hs.site_mode === "STATIC" ? "Sitio estático propio" : "WordPress"}</strong>
+                        {hs.site_mode !== "STATIC" && <> • Sitio: <strong>{hs.wp_site_title || "-"}</strong> • Plantilla: <code>{hs.wp_theme || "-"}</code></>}
                       </p>
                       <p className="text-xs text-slate-600">
                         SSL: <strong>{hs.ssl_status}</strong> • Disco: {hs.disk_used_mb} /{" "}

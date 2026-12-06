@@ -18,10 +18,11 @@ import re
 import shutil
 import subprocess
 import tempfile
+import uuid
 from typing import Any, Literal
 import zipfile
 
-from fastapi import Depends, FastAPI, Header, HTTPException, status
+from fastapi import Depends, FastAPI, File, Header, HTTPException, UploadFile, status
 import httpx
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
@@ -36,6 +37,10 @@ VERSION_REGEX = re.compile(r"^[0-9]+\.[0-9]+(?:\.[0-9]+)?(?:-[a-zA-Z0-9._-]+)?$"
 PLUGIN_SLUG_REGEX = re.compile(r"^[a-z0-9][a-z0-9_-]{1,63}$")
 
 MAX_PLUGIN_BYTES = 200 * 1024 * 1024
+MAX_STATIC_ARCHIVE_BYTES = 25 * 1024 * 1024
+MAX_STATIC_EXPANDED_BYTES = 100 * 1024 * 1024
+MAX_STATIC_FILES = 2000
+STATIC_FORBIDDEN_SUFFIXES = {".php", ".php3", ".php4", ".php5", ".php7", ".php8", ".phtml", ".phar", ".phps", ".cgi", ".fcgi", ".pl", ".py", ".sh", ".rb", ".jsp", ".jspx", ".asp", ".aspx", ".shtml", ".htaccess", ".user.ini"}
 SHARED_CORE_SKIP_ENTRIES: set[str] = {"wp-content", "wp-config.php", "wp-config-sample.php"}
 
 app = FastAPI(title="GON.PE VPS2 WP-CLI Runner", docs_url=None, redoc_url=None)
@@ -47,6 +52,43 @@ def get_releases_root() -> Path:
 
 def get_sites_root() -> Path:
     return Path(os.environ.get("WP_SITES_BASE_DIR", "/home"))
+
+
+def get_static_staging_root() -> Path:
+    return Path(os.environ.get("STATIC_SITE_STAGING_DIR", "/opt/gonpe/static-staging"))
+
+
+def _validate_static_archive(content: bytes) -> tuple[int, int]:
+    if not content or len(content) > MAX_STATIC_ARCHIVE_BYTES:
+        raise HTTPException(status_code=413, detail="ZIP vacío o supera 25 MB.")
+    try:
+        with zipfile.ZipFile(io.BytesIO(content)) as archive:
+            infos = archive.infolist()
+            files = [item for item in infos if not item.is_dir()]
+            expanded = sum(item.file_size for item in files)
+            if not files or len(files) > MAX_STATIC_FILES or expanded > MAX_STATIC_EXPANDED_BYTES:
+                raise HTTPException(status_code=422, detail="El ZIP excede los límites de archivos o espacio.")
+            has_index = False
+            for item in files:
+                path = PurePosixPath(item.filename)
+                mode = item.external_attr >> 16
+                if path.is_absolute() or ".." in path.parts or "\\" in item.filename or any(p.startswith(".") for p in path.parts):
+                    raise HTTPException(status_code=422, detail="El ZIP contiene rutas no permitidas.")
+                if mode and (mode & 0o170000) == 0o120000:
+                    raise HTTPException(status_code=422, detail="No se permiten enlaces simbólicos en el ZIP.")
+                if path.suffix.lower() in STATIC_FORBIDDEN_SUFFIXES:
+                    raise HTTPException(status_code=422, detail="El ZIP contiene archivos ejecutables no permitidos.")
+                if path.as_posix().lower() == "index.html":
+                    has_index = True
+                if item.file_size and item.compress_size == 0:
+                    raise HTTPException(status_code=422, detail="El ZIP contiene una entrada inválida.")
+                if item.compress_size and item.file_size / item.compress_size > 100:
+                    raise HTTPException(status_code=422, detail="El ZIP contiene una entrada con compresión excesiva.")
+            if not has_index:
+                raise HTTPException(status_code=422, detail="El ZIP debe incluir index.html en la raíz.")
+            return len(files), expanded
+    except zipfile.BadZipFile as exc:
+        raise HTTPException(status_code=422, detail="El archivo no es un ZIP válido.") from exc
 
 
 def verify_bearer_token(authorization: str | None = Header(default=None)) -> None:
@@ -579,6 +621,79 @@ def _extract_plugin_zip(content: bytes, slug: str, target_dir: Path) -> None:
 @app.get("/health")
 def health() -> dict[str, str]:
     return {"status": "ok", "service": "gonpe-wp-runner"}
+
+
+class StaticPublishRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    order_id: str
+    domain_name: str
+    system_user: str
+
+    @field_validator("order_id")
+    @classmethod
+    def check_order_id(cls, value: str) -> str:
+        return str(uuid.UUID(value))
+
+    @field_validator("domain_name")
+    @classmethod
+    def check_static_domain(cls, value: str) -> str:
+        value = value.strip().lower()
+        if not DOMAIN_REGEX.fullmatch(value):
+            raise ValueError("Dominio inválido.")
+        return value
+
+    @field_validator("system_user")
+    @classmethod
+    def check_static_user(cls, value: str) -> str:
+        if not SYSUSER_REGEX.fullmatch(value):
+            raise ValueError("Usuario Linux inválido.")
+        return value
+
+
+@app.post("/static/stage/{order_id}", dependencies=[Depends(verify_bearer_token)])
+async def stage_static_site(order_id: str, archive: UploadFile = File(...)) -> dict[str, Any]:
+    try:
+        safe_order_id = str(uuid.UUID(order_id))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="Identificador de pedido inválido.") from exc
+    content = await archive.read(MAX_STATIC_ARCHIVE_BYTES + 1)
+    if len(content) > MAX_STATIC_ARCHIVE_BYTES:
+        raise HTTPException(status_code=413, detail="El ZIP no puede superar 25 MB.")
+    file_count, total_size = _validate_static_archive(content)
+    root = get_static_staging_root()
+    root.mkdir(parents=True, exist_ok=True)
+    target = root / f"{safe_order_id}.zip"
+    fd, tmp_name = tempfile.mkstemp(dir=str(root), prefix=f".{safe_order_id}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as output:
+            output.write(content)
+            output.flush()
+            os.fsync(output.fileno())
+        os.chmod(tmp_name, 0o644)
+        os.replace(tmp_name, target)
+    finally:
+        if os.path.exists(tmp_name):
+            os.unlink(tmp_name)
+    return {"order_id": safe_order_id, "file_count": file_count, "total_size": total_size}
+
+
+@app.post("/static/publish", dependencies=[Depends(verify_bearer_token)])
+def publish_static_site(payload: StaticPublishRequest) -> dict[str, Any]:
+    staged = get_static_staging_root() / f"{payload.order_id}.zip"
+    # A root-owned, narrowly-scoped helper extracts into the CyberPanel site's own user context.
+    helper = Path(os.environ.get("STATIC_SITE_PUBLISH_HELPER", "/usr/local/bin/gonpe-static-publish"))
+    proc = subprocess.run(
+        ["sudo", "--", str(helper), payload.order_id, payload.domain_name, payload.system_user],
+        shell=False,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    if proc.returncode != 0:
+        raise HTTPException(status_code=502, detail=f"No se pudo publicar el sitio estático: {proc.stderr.strip()[:250]}")
+    staged.unlink(missing_ok=True)
+    return {"published": True, "domain": payload.domain_name, "detail": proc.stdout.strip()[:250]}
 
 
 @app.post("/wp/install", dependencies=[Depends(verify_bearer_token)])

@@ -55,7 +55,7 @@ Verificar antes de continuar:
    - Confirmar que `/api/v1` responde solo en `http://10.50.0.2:8444/api/v1/` (nunca en la IP pública).
 4. **WP-CLI Runner seguro y WordPress Compartido (ADR-009):**
    - Instalar `infrastructure/vps2/wp-runner/` en `/opt/gonpe-wp-runner` y crear su entorno virtual Python (`python3 -m venv .venv && .venv/bin/pip install -r requirements.txt`).
-   - Ejecutar el bootstrap de releases compartidos:
+   - Ejecutar el bootstrap de releases compartidos y el publicador estático restringido:
      ```bash
      chmod +x /opt/gonpe-wp-runner/setup_shared_releases.sh
      bash /opt/gonpe-wp-runner/setup_shared_releases.sh
@@ -63,6 +63,8 @@ Verificar antes de continuar:
    - Configurar `/etc/gonpe/wp-runner.env` con `WP_RUNNER_API_TOKEN` (y opcionalmente `WP_RELEASES_BASE_DIR=/opt/gonpe/wp-releases`, `WP_RELEASE_SYSTEM_USER=gonpe_rel`).
    - En OpenLiteSpeed / PHP, asegurar que `open_basedir` permita lectura sobre `/opt/gonpe/wp-releases`.
    - Instalar e iniciar `gonpe-wp-runner.service` escuchando únicamente en `10.50.0.2:8450`.
+   - El bootstrap prepara `/opt/gonpe/static-staging` y `/usr/local/bin/gonpe-static-publish`. El wizard acepta ZIP de hasta 25 MB con `index.html` en la raíz, solo archivos estáticos (HTML/CSS/JS/recursos), hasta 100 MB expandido; no permite PHP, scripts de servidor, archivos ocultos ni enlaces simbólicos.
+   - Antes de habilitar clientes, confirma que el `public_html` creado por CyberPanel queda propiedad del usuario del sitio. El publicador comprueba esa propiedad y reemplaza el docroot de forma atómica.
 
 ---
 

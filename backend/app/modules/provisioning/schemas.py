@@ -46,6 +46,7 @@ class HostingServiceOut(BaseModel):
     subdomain_id: UUID
     subdomain_fqdn: str
     status: ServiceStatus
+    site_mode: str
     wp_admin_user: str | None
     wp_site_title: str | None
     wp_theme: str | None

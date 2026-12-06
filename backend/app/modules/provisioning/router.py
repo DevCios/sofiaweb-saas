@@ -79,6 +79,7 @@ async def get_my_services(
             subdomain_id=hs.subdomain_id,
             subdomain_fqdn=fqdn,
             status=hs.status,
+            site_mode=hs.site_mode,
             wp_admin_user=hs.wp_admin_user,
             wp_site_title=hs.wp_site_title,
             wp_theme=hs.wp_theme,

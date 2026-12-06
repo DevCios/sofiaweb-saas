@@ -44,6 +44,8 @@ export default function ServiceWizardPage() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [siteMode, setSiteMode] = useState<"WORDPRESS" | "STATIC">("WORDPRESS");
+  const [staticArchive, setStaticArchive] = useState<File | null>(null);
 
   // WordPress form state
   const [siteTitle, setSiteTitle] = useState("");
@@ -78,6 +80,7 @@ export default function ServiceWizardPage() {
 
   const hydrateFromState = (st: WizardState) => {
     setWizard(st);
+    setSiteMode(st.site_mode || "WORDPRESS");
     if (st.wp_config) {
       setSiteTitle(st.wp_config.site_title);
       setBusinessName(st.wp_config.business_name);
@@ -166,6 +169,27 @@ export default function ServiceWizardPage() {
       setNotice("Configuración de WordPress guardada de forma segura.");
     } catch (err) {
       setError(err instanceof Error ? err.message : "No se pudo guardar WordPress.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSaveStaticSite = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!staticArchive) {
+      setError("Selecciona el ZIP de tu sitio para continuar.");
+      return;
+    }
+    setSaving(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const updated = await api.uploadStaticSite(orderId, staticArchive);
+      hydrateFromState(updated);
+      setStaticArchive(null);
+      setNotice("ZIP validado y guardado de forma segura en el VPS de hosting.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "No se pudo guardar el sitio estático.");
     } finally {
       setSaving(false);
     }
@@ -302,7 +326,7 @@ export default function ServiceWizardPage() {
                     }`}
                   >
                     <Globe className="h-3.5 w-3.5" />
-                    1. WordPress {wizard.is_wordpress_ready ? "✓" : ""}
+                    1. Sitio web {wizard.is_wordpress_ready ? "✓" : ""}
                   </button>
                 )}
                 {wizard.plan_limits.includes_email && (
@@ -361,8 +385,32 @@ export default function ServiceWizardPage() {
               </div>
             )}
 
-            {/* Step: WordPress */}
+            {/* Step: WordPress or static website */}
             {activeStep === "WORDPRESS" && wizard.plan_limits.includes_hosting && (
+              <div className="space-y-4">
+              {!wizard.confirmed_at && (
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <button type="button" onClick={() => setSiteMode("WORDPRESS")} className={`rounded-2xl border p-4 text-left ${siteMode === "WORDPRESS" ? "border-indigo-600 bg-indigo-50 ring-2 ring-indigo-600/20" : "border-slate-200 bg-white"}`}>
+                    <span className="block text-sm font-bold text-slate-900">WordPress administrado</span>
+                    <span className="mt-1 block text-xs text-slate-600">Instalación lista para personalizar desde WordPress.</span>
+                  </button>
+                  <button type="button" onClick={() => setSiteMode("STATIC")} className={`rounded-2xl border p-4 text-left ${siteMode === "STATIC" ? "border-indigo-600 bg-indigo-50 ring-2 ring-indigo-600/20" : "border-slate-200 bg-white"}`}>
+                    <span className="block text-sm font-bold text-slate-900">Subir mi sitio propio</span>
+                    <span className="mt-1 block text-xs text-slate-600">Publica HTML, CSS, JavaScript e imágenes en un ZIP.</span>
+                  </button>
+                </div>
+              )}
+              {siteMode === "STATIC" ? (
+                <form onSubmit={handleSaveStaticSite} className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-5">
+                  <div>
+                    <h2 className="text-lg font-bold text-slate-900">Subir sitio estático</h2>
+                    <p className="text-xs text-slate-500">ZIP de hasta 25 MB, con index.html en la raíz. Se permiten archivos estáticos; no PHP ni scripts de servidor.</p>
+                  </div>
+                  <input type="file" accept=".zip,application/zip" required disabled={Boolean(wizard.confirmed_at)} onChange={(e) => setStaticArchive(e.target.files?.[0] || null)} className="block w-full rounded-xl border border-slate-300 p-3 text-sm" />
+                  {wizard.static_site_ready && <p className="text-sm text-emerald-700">Sitio listo: {wizard.static_site_file_count} archivos validados. Puedes subir otro ZIP antes de confirmar.</p>}
+                  {!wizard.confirmed_at && <button type="submit" disabled={saving || !staticArchive} className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-50"><Save className="h-4 w-4" />{saving ? "Validando y subiendo..." : "Subir y continuar"}</button>}
+                </form>
+              ) : (
               <form
                 onSubmit={handleSaveWordPress}
                 className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-5"
@@ -574,6 +622,8 @@ export default function ServiceWizardPage() {
                   </button>
                 )}
               </form>
+              )}
+              </div>
             )}
 
             {/* Step: Email */}
@@ -832,8 +882,8 @@ export default function ServiceWizardPage() {
 
                 {wizard.plan_limits.includes_hosting && (
                   <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm space-y-1.5">
-                    <p className="font-bold text-slate-900">WordPress</p>
-                    {wizard.wp_config ? (
+                    <p className="font-bold text-slate-900">Sitio web ({wizard.site_mode === "STATIC" ? "estático propio" : "WordPress"})</p>
+                    {wizard.site_mode === "STATIC" ? (wizard.static_site_ready ? <p className="text-xs text-slate-600">ZIP validado: {wizard.static_site_file_count} archivos estáticos.</p> : <p className="text-xs text-amber-700">Pendiente de subir el ZIP del sitio.</p>) : wizard.wp_config ? (
                       <>
                         <p className="text-xs text-slate-600">
                           Sitio: <strong>{wizard.wp_config.site_title}</strong> (

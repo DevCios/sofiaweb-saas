@@ -106,7 +106,7 @@ export default function HomePage() {
             Aprovisionamiento automatizado bajo gon.pe
           </div>
           <h1 className="mx-auto max-w-4xl text-4xl font-extrabold tracking-tight text-slate-900 sm:text-5xl lg:text-6xl">
-            Tu web WordPress y correo empresarial en{" "}
+            Tu sitio web y correo empresarial en{" "}
             <span className="text-indigo-600">tunegocio.gon.pe</span>
           </h1>
           <p className="mx-auto mt-5 max-w-2xl text-lg text-slate-600">
@@ -289,7 +289,7 @@ export default function HomePage() {
                   <div className="flex items-center gap-2 mb-3">
                     {plan.includes_hosting && (
                       <span className="inline-flex items-center gap-1 rounded-md bg-sky-50 px-2 py-0.5 text-[11px] font-semibold text-sky-700">
-                        <Server className="h-3 w-3" /> WordPress
+                        <Server className="h-3 w-3" /> Hosting web
                       </span>
                     )}
                     {plan.includes_email && (
@@ -367,13 +367,13 @@ export default function HomePage() {
               {
                 step: "03",
                 title: "Wizard Post-Pago",
-                desc: "Personaliza tu sitio WordPress y crea tus buzones empresariales.",
+                desc: "Elige WordPress o sube tu propio sitio estático; también puedes crear buzones empresariales.",
                 icon: Mail,
               },
               {
                 step: "04",
                 title: "Aprovisionamiento Automático",
-                desc: "DNS, SSL, WordPress y correo se despliegan y verifican sin intervención manual.",
+                desc: "DNS, SSL, tu sitio web y correo se despliegan y verifican automáticamente.",
                 icon: Server,
               },
             ].map((item) => (
@@ -415,7 +415,7 @@ export default function HomePage() {
 
       <footer className="mt-auto border-t border-slate-200 bg-slate-50 py-8 text-center text-xs text-slate-500">
         © {new Date().getFullYear()} GON.PE — Plataforma SaaS de subdominios propios, hosting
-        WordPress y correo empresarial.
+        WordPress o tu propio sitio estático, y correo empresarial.
       </footer>
     </div>
   );

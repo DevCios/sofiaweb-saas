@@ -200,6 +200,9 @@ class WizardStateOut(BaseModel):
     subdomain_fqdn: str
     plan_name: str
     plan_limits: PlanLimitsOut
+    site_mode: str
+    static_site_ready: bool
+    static_site_file_count: int | None = None
     current_step: str
     wp_config: WordPressConfigOut | None
     email_config: EmailConfigOut | None

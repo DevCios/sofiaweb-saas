@@ -6,8 +6,8 @@
 
 - Aplicación Next.js con páginas públicas, registro e inicio de sesión, checkout, resultado de pago, dashboard de cliente, wizard y panel administrativo.
 - Backend FastAPI con autenticación y roles, clientes, planes, reservas de subdominios, pedidos, integración PAY SOFIA, webhook y sincronización periódica.
-- Wizard con configuración WordPress y correo, cifrado de secretos temporales y límites de plan.
-- Orquestación Celery por pasos para DNS, CyberPanel, WordPress, Mailu, DKIM, SSL y verificaciones.
+- Wizard con modalidad de sitio WordPress o sitio estático propio, correo, cifrado de secretos temporales y límites de plan.
+- Orquestación Celery por pasos para DNS, CyberPanel, WordPress o publicación estática, Mailu, DKIM, SSL y verificaciones.
 - Operaciones administrativas para servicios, auditoría, salud de servidores, backups y reputación DNSBL.
 - Releases compartidos de WordPress Core y plugins base con canales canary/stable y rollback.
 - Docker Compose de VPS 1, configuraciones de VPS 2, firewall, WireGuard, respaldos y runbooks.
@@ -23,6 +23,7 @@
 - El registro incorpora Cloudflare Turnstile con validación del token en el backend, verificación de acción/hostname configurable y rechazo seguro si el proveedor no responde.
 - La gestión de clientes permite suspender y reactivar cuentas; el acceso se bloquea en inicio, renovación y solicitudes autenticadas.
 - El panel de planes permite editar servicios incluidos y características publicadas, conservando las claves de límites usadas por aprovisionamiento.
+- El wizard admite ZIPs estáticos validados con `index.html` en raíz; el runner de VPS 2 rechaza rutas inseguras, enlaces simbólicos y archivos ejecutables del servidor, y publica bajo el usuario CyberPanel del tenant.
 
 ## Pendiente antes de producción
 
@@ -33,6 +34,7 @@
 - Añadir una prueba real de conectividad SMTP/IMAP. La verificación actual confirma que los buzones existen y están habilitados en Mailu, pero no prueba esos protocolos.
 - Probar restauración de backups y documentar recuperación del árbol de releases compartidos.
 - Completar validaciones de seguridad y operación para producción, incluyendo credenciales, DNS, entregabilidad y políticas de retención.
+- En VPS 2, instalar el publicador con el bootstrap actualizado y validar la propiedad real de `public_html` para el usuario CyberPanel antes de aceptar cargas de clientes.
 
 ## Entorno local
 

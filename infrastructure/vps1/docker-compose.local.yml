@@ -1,12 +1,18 @@
 # Local development ports. Combine with docker-compose.yml; omit nginx so TLS
 # certificates and public DNS are not required on a developer workstation.
 services:
+  # The production Nginx config requires real Let's Encrypt files and public DNS.
+  nginx:
+    profiles: [production]
+
   vps2-local:
     build:
       context: ../../infrastructure/vps2/local-mock
       dockerfile: Dockerfile
     container_name: gonpe_vps2_local
     restart: unless-stopped
+    ports:
+      - "8001:8001"
     networks:
       - gonpe_edge
 

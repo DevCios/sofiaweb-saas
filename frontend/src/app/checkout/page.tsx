@@ -108,7 +108,7 @@ export default function CheckoutPage() {
                   <p className="font-semibold">Pago procesado oficialmente por PAY SOFIA</p>
                   <p className="mt-1">
                     Al hacer clic abajo serás redirigido al checkout seguro de PAY SOFIA. Una vez
-                    confirmado el pago vía API, se habilitará el Wizard de WordPress y correo.
+                    confirmado el pago vía API, podrás elegir WordPress o subir tu sitio estático y configurar tu correo.
                   </p>
                 </div>
               </div>

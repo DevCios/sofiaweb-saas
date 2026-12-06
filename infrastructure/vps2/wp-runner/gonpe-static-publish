@@ -1,0 +1,104 @@
+#!/usr/bin/env python3
+"""Root-owned narrow helper: atomically publish a validated static ZIP for one tenant."""
+import os
+from pathlib import Path, PurePosixPath
+import pwd
+import re
+import shutil
+import sys
+import tempfile
+import uuid
+import zipfile
+
+DOMAIN_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{1,61}[a-z0-9])?\.gon\.pe$")
+USER_RE = re.compile(r"^[a-z][a-z0-9_]{2,31}$")
+FORBIDDEN = {".php", ".php3", ".php4", ".php5", ".php7", ".php8", ".phtml", ".phar", ".phps", ".cgi", ".fcgi", ".pl", ".py", ".sh", ".rb", ".jsp", ".jspx", ".asp", ".aspx", ".shtml", ".htaccess", ".user.ini"}
+STAGING = Path("/opt/gonpe/static-staging")
+SITES = Path("/home")
+
+
+def fail(message: str) -> None:
+    print(message, file=sys.stderr)
+    raise SystemExit(1)
+
+
+def main() -> None:
+    if os.geteuid() != 0 or len(sys.argv) != 4:
+        fail("invalid invocation")
+    try:
+        order_id = str(uuid.UUID(sys.argv[1]))
+    except ValueError:
+        fail("invalid order id")
+    domain, system_user = sys.argv[2].lower(), sys.argv[3]
+    if not DOMAIN_RE.fullmatch(domain) or not USER_RE.fullmatch(system_user):
+        fail("invalid tenant")
+    try:
+        user = pwd.getpwnam(system_user)
+    except KeyError:
+        fail("tenant user does not exist")
+
+    archive_path = STAGING / f"{order_id}.zip"
+    tenant_root = SITES / domain
+    docroot = tenant_root / "public_html"
+    marker = tenant_root / ".gonpe-static-order"
+    if marker.is_file() and marker.read_text(encoding="ascii").strip() == order_id and docroot.is_dir():
+        print("static site already published")
+        return
+    if not archive_path.is_file() or not tenant_root.is_dir() or not docroot.is_dir():
+        fail("staged archive or CyberPanel document root is missing")
+    if tenant_root.resolve().parent != SITES.resolve() or docroot.is_symlink():
+        fail("unsafe tenant document root")
+    if docroot.stat().st_uid != user.pw_uid:
+        fail("document root owner does not match CyberPanel tenant user")
+
+    temp_root = Path(tempfile.mkdtemp(prefix=".gonpe-static-", dir=str(tenant_root)))
+    backup = tenant_root / f".public_html.previous.{order_id}"
+    if backup.exists() and backup.is_dir() and backup.stat().st_uid == user.pw_uid:
+        shutil.rmtree(backup)
+    try:
+        with zipfile.ZipFile(archive_path) as archive:
+            files = [entry for entry in archive.infolist() if not entry.is_dir()]
+            if len(files) > 2000 or sum(entry.file_size for entry in files) > 100 * 1024 * 1024:
+                fail("archive exceeds limits")
+            has_index = False
+            for entry in files:
+                path = PurePosixPath(entry.filename)
+                mode = entry.external_attr >> 16
+                if path.is_absolute() or ".." in path.parts or "\\" in entry.filename or any(p.startswith(".") for p in path.parts):
+                    fail("unsafe archive path")
+                if mode and (mode & 0o170000) == 0o120000:
+                    fail("symbolic links are not allowed")
+                if path.suffix.lower() in FORBIDDEN:
+                    fail("executable files are not allowed")
+                if path.as_posix().lower() == "index.html":
+                    has_index = True
+                destination = temp_root.joinpath(*path.parts)
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                with archive.open(entry) as source, destination.open("xb") as target:
+                    shutil.copyfileobj(source, target, length=1024 * 1024)
+                destination.chmod(0o644)
+            if not has_index:
+                fail("index.html must be at the ZIP root")
+
+        for directory in sorted((p for p in temp_root.rglob("*") if p.is_dir()), key=lambda p: len(p.parts), reverse=True):
+            directory.chmod(0o755)
+        temp_root.chmod(0o755)
+        for path in (temp_root, *temp_root.rglob("*")):
+            os.chown(path, user.pw_uid, user.pw_gid, follow_symlinks=False)
+        os.replace(docroot, backup)
+        try:
+            os.replace(temp_root, docroot)
+        except Exception:
+            os.replace(backup, docroot)
+            raise
+        shutil.rmtree(backup)
+        marker.write_text(order_id, encoding="ascii")
+        marker.chmod(0o644)
+        print("static site published")
+    finally:
+        if temp_root.exists():
+            shutil.rmtree(temp_root)
+
+
+if __name__ == "__main__":
+    main()
