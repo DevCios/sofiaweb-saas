@@ -7,11 +7,14 @@ RELEASES_ROOT="${WP_RELEASES_BASE_DIR:-/opt/gonpe/wp-releases}"
 RUNNER_DIR="${WP_RUNNER_DIR:-/opt/gonpe-wp-runner}"
 RUNNER_USER="gonpe-runner"
 RELEASE_USER="gonpe_rel"
+RELEASE_HOME="/var/lib/gonpe-rel"
 SUDOERS_FILE="/etc/sudoers.d/gonpe-wp-runner"
 
 echo "[1/5] Creando usuarios del sistema (${RUNNER_USER} y ${RELEASE_USER}) si no existen..."
 id -u "${RUNNER_USER}" >/dev/null 2>&1 || useradd --system --home-dir /nonexistent --shell /usr/sbin/nologin "${RUNNER_USER}"
-id -u "${RELEASE_USER}" >/dev/null 2>&1 || useradd --system --home-dir /nonexistent --shell /usr/sbin/nologin "${RELEASE_USER}"
+id -u "${RELEASE_USER}" >/dev/null 2>&1 || useradd --system --home-dir "${RELEASE_HOME}" --shell /usr/sbin/nologin "${RELEASE_USER}"
+usermod --home "${RELEASE_HOME}" "${RELEASE_USER}"
+install -d -o "${RELEASE_USER}" -g "${RELEASE_USER}" -m 0750 "${RELEASE_HOME}"
 
 echo "[2/5] Creando estructura de directorios en ${RELEASES_ROOT}..."
 mkdir -p \

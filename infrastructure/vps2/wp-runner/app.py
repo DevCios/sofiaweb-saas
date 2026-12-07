@@ -234,7 +234,7 @@ class WpInstallRequest(BaseModel):
     admin_user: str
     admin_password: str = Field(min_length=10, max_length=128)
     admin_email: EmailStr
-    locale: str = "es_PE"
+    locale: str = "es_MX"
     use_shared_core: bool = True
     release_channel: Literal["canary", "stable"] = "stable"
     base_plugins: list[str] = Field(default_factory=list, max_length=30)
@@ -359,7 +359,7 @@ class CoreStageRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     version: str
-    locale: str = "es_PE"
+    locale: str = "es_MX"
 
     @field_validator("version")
     @classmethod
@@ -743,6 +743,7 @@ def wp_install(payload: WpInstallRequest) -> dict[str, Any]:
             f"--admin_user={payload.admin_user}",
             f"--admin_password={payload.admin_password}",
             f"--admin_email={payload.admin_email}",
+            f"--locale={payload.locale}",
             "--skip-email",
         ],
     )

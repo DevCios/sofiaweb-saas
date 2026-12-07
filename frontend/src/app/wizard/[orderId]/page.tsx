@@ -66,8 +66,8 @@ export default function ServiceWizardPage() {
   // Email form state
   const [mailboxes, setMailboxes] = useState<MailboxDraft[]>([
     {
-      local_part: "contacto",
-      display_name: "Contacto",
+      local_part: "info",
+      display_name: "Información",
       quota_mb: 1024,
       password: "",
       has_password: false,
@@ -638,7 +638,7 @@ export default function ServiceWizardPage() {
                       Configuración de Correo Empresarial
                     </h2>
                     <p className="text-xs text-slate-500">
-                      Crea tus cuentas bajo @{wizard.subdomain_fqdn} respetando las cuotas del plan.
+                      Se propone info@{wizard.subdomain_fqdn} como primer buzón. Puedes cambiarlo o añadir otros dentro del límite del plan.
                     </p>
                   </div>
                   <div className="flex flex-wrap gap-2 text-xs">

@@ -1,0 +1,28 @@
+# Public HTTPS edge for the isolated staging app. Use only after gon.pe and
+# www.gon.pe resolve to VPS1 and Let's Encrypt certificates have been issued.
+services:
+  backend:
+    environment:
+      CORS_ORIGINS: https://gon.pe,https://www.gon.pe
+
+  frontend:
+    build:
+      args:
+        NEXT_PUBLIC_API_URL: https://gon.pe/api/v1
+        NEXT_PUBLIC_TURNSTILE_SITE_KEY: 1x00000000000000000000000000000000AA
+
+  staging_public_proxy:
+    image: nginx:1.27-alpine
+    container_name: gonpe_staging_public_proxy
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ../nginx/gonpe.staging.tls.conf:/etc/nginx/conf.d/default.conf:ro
+      - /etc/letsencrypt:/etc/letsencrypt:ro
+    depends_on:
+      - frontend
+      - backend
+    networks:
+      - gonpe_edge

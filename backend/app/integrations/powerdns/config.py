@@ -10,7 +10,7 @@ class PowerDnsConfig(BaseSettings):
     POWERDNS_API_KEY: str = ""
     POWERDNS_SERVER_ID: str = "localhost"
     POWERDNS_PRIMARY_ZONE: str = "gon.pe."
-    VPS2_PUBLIC_IPV4: str = "198.51.100.20"
+    VPS2_PUBLIC_IPV4: str = "172.233.217.253"
     MAIL_PRIMARY_HOSTNAME: str = "mail.gon.pe."
     DMARC_RUA_EMAIL: str = "dmarc@gon.pe"
     POWERDNS_TIMEOUT_SECONDS: float = 15.0
