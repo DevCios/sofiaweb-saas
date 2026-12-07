@@ -1,5 +1,5 @@
 from app.integrations.linode_dns.client import LinodeDNSClient
-from app.integrations.linode_dns.config import LinodeDNSConfig
+from app.integrations.linode_dns.config import LinodeDNSConfig, get_linode_dns_config
 from app.integrations.linode_dns.exceptions import (
     LinodeDNSAPIError,
     LinodeDNSConfigError,
@@ -9,6 +9,7 @@ from app.integrations.linode_dns.exceptions import (
 __all__ = [
     "LinodeDNSClient",
     "LinodeDNSConfig",
+    "get_linode_dns_config",
     "LinodeDNSError",
     "LinodeDNSConfigError",
     "LinodeDNSAPIError",
