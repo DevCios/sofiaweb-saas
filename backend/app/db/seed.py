@@ -189,14 +189,14 @@ async def seed_database(db: AsyncSession) -> None:
     # 3b. Seed baseline shared WordPress Core & Base Plugins (ADR-009)
     now = utc_now()
     initial_wp_releases = [
-        (WpComponentType.CORE, "wordpress", "WordPress Core", "6.7.2", True, "Versión base compartida read-only"),
-        (WpComponentType.PLUGIN, "litespeed-cache", "LiteSpeed Cache", "6.5.2", True, "Caché nativo OpenLiteSpeed"),
-        (WpComponentType.PLUGIN, "wp-mail-smtp", "WP Mail SMTP", "4.2.0", True, "Integración SMTP con mail.gon.pe"),
+        (WpComponentType.CORE, "wordpress", "WordPress Core", "7.1.5", True, "Versión base compartida read-only"),
+        (WpComponentType.PLUGIN, "litespeed-cache", "LiteSpeed Cache", "7.9.3", True, "Caché nativo OpenLiteSpeed"),
+        (WpComponentType.PLUGIN, "wp-mail-smtp", "WP Mail SMTP", "4.10.4", True, "Integración SMTP con mail.gon.pe"),
         (
             WpComponentType.PLUGIN,
             "limit-login-attempts-reloaded",
             "Limit Login Attempts Reloaded",
-            "2.26.16",
+            "3.4.4",
             False,
             "Protección contra fuerza bruta en wp-login.php",
         ),

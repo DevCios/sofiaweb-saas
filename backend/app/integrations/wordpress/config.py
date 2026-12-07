@@ -8,7 +8,7 @@ class WordPressRunnerConfig(BaseSettings):
 
     WP_RUNNER_API_URL: str = "http://10.50.0.2:8450"
     WP_RUNNER_API_TOKEN: str = ""
-    WP_DEFAULT_LOCALE: str = "es_PE"
+    WP_DEFAULT_LOCALE: str = "es_MX"
     WP_DEFAULT_TIMEZONE: str = "America/Lima"
     WP_SMTP_HOST: str = "mail.gon.pe"
     WP_SMTP_PORT: int = 587
