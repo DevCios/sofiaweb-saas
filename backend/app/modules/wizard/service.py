@@ -528,9 +528,9 @@ def _build_provisioning_step_names(limits: PlanLimitsOut, wizard: WizardConfigur
                 "publish_dkim_and_email_dns",
             ]
         )
+    steps.append("verify_dns_records")
     if limits.includes_hosting:
         steps.append("issue_ssl_certificate")
-    steps.append("verify_dns_records")
     if limits.includes_hosting:
         steps.append("verify_web_access")
     if limits.includes_email:

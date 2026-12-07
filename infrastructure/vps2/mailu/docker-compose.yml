@@ -7,17 +7,32 @@ services:
       - /mailu/redis:/data
     networks:
       - mailu_net
+    depends_on:
+      - resolver
+    dns:
+      - ${RESOLVER:-192.168.203.254}
+
+  # Mailu 2024.06 requires a DNSSEC-validating resolver.
+  resolver:
+    image: ghcr.io/mailu/unbound:${MAILU_VERSION:-2024.06.78}
+    restart: unless-stopped
+    env_file: mailu.env
+    networks:
+      mailu_net:
+        ipv4_address: ${RESOLVER:-192.168.203.254}
 
   front:
-    image: ghcr.io/mailu/nginx:2024.06
+    image: ghcr.io/mailu/nginx:${MAILU_VERSION:-2024.06.78}
     restart: unless-stopped
     env_file: mailu.env
     ports:
       # Mail protocols exposed publicly on VPS 2
-      - "${VPS2_PUBLIC_IPV4:?Set VPS2_PUBLIC_IPV4}:25:25"
-      - "${VPS2_PUBLIC_IPV4}:465:465"
-      - "${VPS2_PUBLIC_IPV4}:587:587"
-      - "${VPS2_PUBLIC_IPV4}:993:993"
+      # Docker-published ports bypass UFW. Keep mail services on loopback in
+      # staging; set MAIL_BIND_ADDRESS to the public IPv4 only for production.
+      - "${MAIL_BIND_ADDRESS:-127.0.0.1}:25:25"
+      - "${MAIL_BIND_ADDRESS:-127.0.0.1}:465:465"
+      - "${MAIL_BIND_ADDRESS:-127.0.0.1}:587:587"
+      - "${MAIL_BIND_ADDRESS:-127.0.0.1}:993:993"
       # Webmail bound ONLY to loopback for OpenLiteSpeed reverse proxy (mail.gon.pe)
       - "127.0.0.1:8080:80"
       # Admin & REST API bound ONLY to WireGuard interface (reachable strictly from VPS 1)
@@ -27,9 +42,14 @@ services:
       - /mailu/overrides/nginx:/overrides:ro
     networks:
       - mailu_net
+    depends_on:
+      - admin
+      - resolver
+    dns:
+      - ${RESOLVER:-192.168.203.254}
 
   admin:
-    image: ghcr.io/mailu/admin:2024.06
+    image: ghcr.io/mailu/admin:${MAILU_VERSION:-2024.06.78}
     restart: unless-stopped
     env_file: mailu.env
     volumes:
@@ -37,11 +57,14 @@ services:
       - /mailu/dkim:/dkim
     depends_on:
       - redis
+      - resolver
     networks:
       - mailu_net
+    dns:
+      - ${RESOLVER:-192.168.203.254}
 
   imap:
-    image: ghcr.io/mailu/dovecot:2024.06
+    image: ghcr.io/mailu/dovecot:${MAILU_VERSION:-2024.06.78}
     restart: unless-stopped
     env_file: mailu.env
     volumes:
@@ -49,11 +72,14 @@ services:
       - /mailu/overrides/dovecot:/overrides:ro
     depends_on:
       - front
+      - resolver
     networks:
       - mailu_net
+    dns:
+      - ${RESOLVER:-192.168.203.254}
 
   smtp:
-    image: ghcr.io/mailu/postfix:2024.06
+    image: ghcr.io/mailu/postfix:${MAILU_VERSION:-2024.06.78}
     restart: unless-stopped
     env_file: mailu.env
     volumes:
@@ -61,11 +87,14 @@ services:
       - /mailu/overrides/postfix:/overrides:ro
     depends_on:
       - front
+      - resolver
     networks:
       - mailu_net
+    dns:
+      - ${RESOLVER:-192.168.203.254}
 
   antispam:
-    image: ghcr.io/mailu/rspamd:2024.06
+    image: ghcr.io/mailu/rspamd:${MAILU_VERSION:-2024.06.78}
     restart: unless-stopped
     env_file: mailu.env
     volumes:
@@ -74,11 +103,14 @@ services:
     depends_on:
       - front
       - redis
+      - resolver
     networks:
       - mailu_net
+    dns:
+      - ${RESOLVER:-192.168.203.254}
 
   webmail:
-    image: ghcr.io/mailu/webmail:2024.06
+    image: ghcr.io/mailu/webmail:${MAILU_VERSION:-2024.06.78}
     restart: unless-stopped
     env_file: mailu.env
     volumes:
@@ -86,8 +118,11 @@ services:
       - /mailu/overrides/roundcube:/overrides:ro
     depends_on:
       - front
+      - resolver
     networks:
       - mailu_net
+    dns:
+      - ${RESOLVER:-192.168.203.254}
 
 networks:
   mailu_net:

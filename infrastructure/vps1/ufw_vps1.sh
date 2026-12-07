@@ -14,6 +14,10 @@ ufw allow from "${ADMIN_SSH_CIDR}" to any port 22 proto tcp comment "Admin SSH"
 ufw allow 80/tcp comment "HTTP ACME/Redirect"
 ufw allow 443/tcp comment "HTTPS GON.PE"
 
+# Public authoritative DNS (PowerDNS secondary for gon.pe)
+ufw allow 53/tcp comment "Authoritative DNS TCP"
+ufw allow 53/udp comment "Authoritative DNS UDP"
+
 # WireGuard private tunnel with VPS 2
 ufw allow 51820/udp comment "WireGuard Tunnel"
 

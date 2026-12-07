@@ -38,4 +38,12 @@ ufw allow in on wg0 from 10.50.0.1 to any port 8450 proto tcp comment "WP-CLI Ru
 ufw allow from "${SECONDARY_DNS_IP}" to any port 53 proto tcp comment "Secondary DNS AXFR"
 
 ufw --force enable
+
+# CyberPanel may leave firewalld active with broad public rules (including
+# panel and mail ports). UFW is the single firewall policy for this host.
+if systemctl cat firewalld.service >/dev/null 2>&1; then
+  systemctl disable --now firewalld.service
+  ufw reload
+fi
+
 ufw status verbose

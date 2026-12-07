@@ -1,0 +1,54 @@
+# VPS1-only staging profile. Combine with docker-compose.yml; never use this
+# overlay for production. App and API are reachable only through an SSH tunnel.
+services:
+  nginx:
+    profiles: [production]
+
+  vps2-local:
+    build:
+      context: ../../infrastructure/vps2/local-mock
+      dockerfile: Dockerfile
+    container_name: gonpe_vps2_local
+    restart: unless-stopped
+    networks:
+      - gonpe_edge
+
+  backend:
+    depends_on:
+      vps2-local:
+        condition: service_started
+    environment:
+      APP_ENV: staging
+      CORS_ORIGINS: http://localhost:3000,http://127.0.0.1:3000
+      CELERY_AUTO_DISPATCH: "false"
+      DNS_PROVIDER: powerdns
+      POWERDNS_API_URL: http://vps2-local:8001/api/v1
+      POWERDNS_API_KEY: local-vps2-secret
+      POWERDNS_PRIMARY_ZONE: gon.pe.
+      VPS2_PUBLIC_IPV4: 203.0.113.20
+      CYBERPANEL_API_URL: http://vps2-local:8001
+      CYBERPANEL_ADMIN_PASS: local-cyberpanel-dev
+      WP_RUNNER_API_URL: http://vps2-local:8001
+      WP_RUNNER_API_TOKEN: local-wp-runner-dev
+      MAILU_API_URL: http://vps2-local:8001/api/v1
+      MAILU_API_TOKEN: local-mailu-dev
+      TURNSTILE_SECRET_KEY: 1x0000000000000000000000000000000AA
+      TURNSTILE_EXPECTED_ACTION: ""
+      TURNSTILE_EXPECTED_HOSTNAME: ""
+    ports:
+      - "127.0.0.1:8000:8000"
+
+  celery_worker:
+    profiles: [staging-async]
+    command: ["celery", "-A", "workers.celery_app:celery_app", "worker", "--loglevel=info", "--concurrency=1"]
+
+  celery_beat:
+    profiles: [production]
+
+  frontend:
+    build:
+      args:
+        NEXT_PUBLIC_API_URL: http://localhost:8000/api/v1
+        NEXT_PUBLIC_TURNSTILE_SITE_KEY: 1x00000000000000000000AA
+    ports:
+      - "127.0.0.1:3000:3000"
