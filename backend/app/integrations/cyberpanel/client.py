@@ -1,3 +1,4 @@
+import asyncio
 from typing import Any
 
 import httpx
@@ -131,22 +132,34 @@ class CyberPanelClient:
         *,
         domain_name: str,
         php_version: str | None = None,
+        max_wait_attempts: int = 10,
+        retry_delay_seconds: float = 2.0,
     ) -> dict[str, Any]:
         target_php = php_version or self.config.CYBERPANEL_PHP_VERSION
-        data = await self._cloud_post(
-            "submitChangePHP",
-            {
-                "childDomain": domain_name,
-                "domainName": domain_name,
-                "phpSelection": target_php,
-            },
-        )
-        if data.get("changePHP") != 1:
-            raise CyberPanelAPIError(
-                f"CyberPanel submitChangePHP ({target_php}) falló para {domain_name}: "
-                f"{data.get('error_message') or data}"
+        last_data: dict[str, Any] = {}
+        for attempt in range(1, max_wait_attempts + 1):
+            data = await self._cloud_post(
+                "submitChangePHP",
+                {
+                    "childDomain": domain_name,
+                    "domainName": domain_name,
+                    "phpSelection": target_php,
+                },
             )
-        return data
+            if data.get("changePHP") == 1:
+                return data
+            last_data = data
+            err = str(data.get("error_message") or data.get("errorMessage") or "").lower()
+            is_async_pending = "does not exist" in err or "matching query" in err
+            if is_async_pending and attempt < max_wait_attempts:
+                await asyncio.sleep(retry_delay_seconds)
+                continue
+            break
+
+        raise CyberPanelAPIError(
+            f"CyberPanel submitChangePHP ({target_php}) falló para {domain_name}: "
+            f"{last_data.get('error_message') or last_data.get('errorMessage') or last_data}"
+        )
 
     async def issue_ssl(self, *, domain_name: str) -> dict[str, Any]:
         data = await self._cloud_post("issueSSL", {"virtualHost": domain_name})
