@@ -60,8 +60,10 @@ def ensure_tenant_release_mount(domain: str) -> Path:
     target.parent.resolve(strict=True)
     if target.is_symlink():
         fail("tenant release mountpoint must not be a symlink")
-    target.mkdir(mode=0o755, exist_ok=True)
-    target.chmod(0o755)
+    mounted = subprocess.run(["mountpoint", "-q", str(target)], check=False).returncode == 0
+    if not mounted:
+        target.mkdir(mode=0o755, exist_ok=True)
+        target.chmod(0o755)
 
     entry = f"{source} {target} none bind,ro,nofail 0 0"
     lines = FSTAB.read_text(encoding="utf-8").splitlines()
@@ -78,8 +80,7 @@ def ensure_tenant_release_mount(domain: str) -> Path:
     if not matching:
         with FSTAB.open("a", encoding="utf-8") as fstab:
             fstab.write(f"\n{entry}\n")
-
-    mounted = subprocess.run(["mountpoint", "-q", str(target)], check=False).returncode == 0
+        subprocess.run(["systemctl", "daemon-reload"], check=True)
     if not mounted:
         subprocess.run(["mount", "--bind", str(source), str(target)], check=True)
     options = subprocess.run(
