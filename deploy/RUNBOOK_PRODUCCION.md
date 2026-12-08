@@ -111,8 +111,10 @@ El AXFR de esta etapa restringe por IP pública de VPS 1 y viaja entre los dos V
 ## 4. Despliegue de VPS 1 (Control Plane)
 
 1. Copiar `infrastructure/vps1/.env.example` -> `infrastructure/vps1/.env` y definir secretos fuertes (`POSTGRES_PASSWORD`, `REDIS_PASSWORD`, `JWT_SECRET_KEY`, `WIZARD_ENCRYPTION_KEY`, credenciales de VPS 2 sobre `10.50.0.2`, `LINODE_API_TOKEN`, `PAY_SOFIA_API_TOKEN`, `PAY_SOFIA_WEBHOOK_SECRET`). Para la zona delegada a Linode, mantener `DNS_PROVIDER=linode`; el token debe tener permisos DNS de lectura/escritura únicamente y cubrir la zona `gon.pe` (ID `3803922`). El token no debe pegarse en chats ni guardarse en el repositorio.
+   - Define `CORS_ORIGINS` con `https://gon.pe` y `https://www.gon.pe` para admitir ambos orígenes durante la redirección canónica.
    - La zona pública debe conservar `A gon.pe` y `A www` hacia VPS 1 (`172.234.207.92`), `A mail` hacia VPS 2 (`172.233.217.253`) y `MX gon.pe` con prioridad 10 a `mail.gon.pe`. El aprovisionador crea para cada cliente `A <cliente>` hacia VPS 2 y los registros MX/SPF/DMARC/DKIM bajo `<cliente>.gon.pe`.
 2. Emitir certificado TLS inicial para `gon.pe` y `www.gon.pe` con Certbot (`/etc/letsencrypt/live/gon.pe/`).
+   - En producción, `www.gon.pe` redirige con HTTP 301 a `https://gon.pe` conservando ruta y parámetros. Mantén ambos nombres en DNS y en el certificado TLS.
 3. Levantar stack completo:
    ```bash
    cd infrastructure/vps1
