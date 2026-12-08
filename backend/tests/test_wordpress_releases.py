@@ -22,10 +22,29 @@ from sqlalchemy import select
 from tests.conftest import register_customer
 
 
-def _make_mock_providers(recorded_calls: list[tuple[str, dict]]) -> ProvisioningProviders:
+def _make_mock_providers(
+    recorded_calls: list[tuple[str, dict]],
+    *,
+    canary_ready: bool = True,
+) -> ProvisioningProviders:
     def wp_handler(request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content.decode("utf-8")) if request.content else {}
         recorded_calls.append((request.url.path, body))
+        if request.url.path == "/wp/releases/status":
+            return httpx.Response(
+                200,
+                json={
+                    "ok": True,
+                    "channels": {
+                        "stable": {"core_ready": True, "core_version": "7.1.5", "plugins": {}},
+                        "canary": {
+                            "core_ready": canary_ready,
+                            "core_version": "7.1.5" if canary_ready else None,
+                            "plugins": {},
+                        },
+                    },
+                },
+            )
         return httpx.Response(200, json={"ok": True, "http_status": 200, "detail": "OK"})
 
     wp_client = WordPressClient(
@@ -151,21 +170,21 @@ async def test_separate_core_and_plugin_rollouts_canary_stable_and_rollback(
         ov = await client.get("/api/v1/admin/wordpress/overview", headers=admin_headers)
         assert ov.status_code == 200, ov.text
         ov_data = ov.json()
-        assert ov_data["core"]["stable_version"] == "6.7.2"
+        assert ov_data["core"]["stable_version"] == "7.1.5"
         assert ov_data["canary_tenants_count"] == 1
         assert ov_data["stable_tenants_count"] == 1
         assert len(ov_data["plugins"]) >= 3
 
-        # 2. Stage new WordPress Core 6.8.0 independently
+        # 2. Stage new WordPress Core 7.2.0 independently
         stage_core = await client.post(
             "/api/v1/admin/wordpress/releases/core",
             headers=admin_headers,
-            json={"version": "6.8.0", "locale": "es_PE", "notes": "Actualización de seguridad"},
+            json={"version": "7.2.0", "locale": "es_MX", "notes": "Actualización de seguridad"},
         )
         assert stage_core.status_code == 201, stage_core.text
         assert calls[-1][0] == "/wp/releases/core/stage"
 
-        # 3. Promote Core 6.8.0 ONLY to canary channel (only piloto01 upgraded)
+        # 3. Promote Core 7.2.0 ONLY to canary channel (only piloto01 synced + upgraded)
         calls.clear()
         rollout_core = await client.post(
             "/api/v1/admin/wordpress/rollouts",
@@ -173,7 +192,7 @@ async def test_separate_core_and_plugin_rollouts_canary_stable_and_rollback(
             json={
                 "component_type": "CORE",
                 "slug": "wordpress",
-                "target_version": "6.8.0",
+                "target_version": "7.2.0",
                 "channel": "canary",
             },
         )
@@ -182,9 +201,10 @@ async def test_separate_core_and_plugin_rollouts_canary_stable_and_rollback(
         assert r_data["status"] == "COMPLETED"
         assert r_data["total_tenants"] == 1
         assert r_data["succeeded_tenants"] == 1
-        assert r_data["previous_version"] == "6.7.2"
+        assert r_data["previous_version"] == "7.1.5"
         assert [c[0] for c in calls] == [
             "/wp/releases/core/promote",
+            "/wp/tenants/sync",
             "/wp/tenants/upgrade-db",
             "/wp/verify",
         ]
@@ -228,18 +248,18 @@ async def test_separate_core_and_plugin_rollouts_canary_stable_and_rollback(
         assert "wordpress-seo" in calls[1][1]["base_plugins"]
         assert calls[1][1]["activate_plugins"] == ["wordpress-seo"]
 
-        # 5. Rollback Core canary from 6.8.0 back to 6.7.2
+        # 5. Rollback Core canary from 7.2.0 back to 7.1.5
         calls.clear()
         rb = await client.post(
             f"/api/v1/admin/wordpress/rollouts/{r_data['id']}/rollback",
             headers=admin_headers,
         )
         assert rb.status_code == 200, rb.text
-        assert rb.json()["target_version"] == "6.7.2"
+        assert rb.json()["target_version"] == "7.1.5"
         assert calls[0][0] == "/wp/releases/core/promote"
-        assert calls[0][1]["version"] == "6.7.2"
+        assert calls[0][1]["version"] == "7.1.5"
 
-        # 6. Move stable tenant to canary channel
+        # 6. Move stable tenant to canary channel (verifies VPS 2 channel status first)
         calls.clear()
         ch = await client.patch(
             f"/api/v1/admin/wordpress/tenants/{stable_hs.id}/channel",
@@ -248,7 +268,17 @@ async def test_separate_core_and_plugin_rollouts_canary_stable_and_rollback(
         )
         assert ch.status_code == 200, ch.text
         assert ch.json()["wp_release_channel"] == "canary"
-        assert calls[0][0] == "/wp/tenants/sync"
+        assert [c[0] for c in calls] == ["/wp/releases/status", "/wp/tenants/sync"]
+
+        # 7. Reject channel switch with 409 when target channel is not ready on VPS 2
+        unready_providers = _make_mock_providers(calls, canary_ready=False)
+        app.dependency_overrides[get_provisioning_providers] = lambda: unready_providers
+        blocked = await client.patch(
+            f"/api/v1/admin/wordpress/tenants/{stable_hs.id}/channel",
+            headers=admin_headers,
+            json={"channel": "canary", "sync_now": False},
+        )
+        assert blocked.status_code == 409, blocked.text
 
         # Verify tenants list endpoint
         tenants_resp = await client.get("/api/v1/admin/wordpress/tenants", headers=admin_headers)

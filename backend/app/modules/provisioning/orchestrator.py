@@ -606,6 +606,7 @@ async def execute_provisioning_job(
             return await providers.wordpress.verify_web_access(
                 domain_name=fqdn,
                 system_user=hs.cyberpanel_user or "gonpeuser",
+                check_wp_db=(hs.site_mode != "STATIC"),
             )
 
         if step_name == "verify_email_service":

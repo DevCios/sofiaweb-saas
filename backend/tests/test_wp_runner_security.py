@@ -80,7 +80,7 @@ def test_wp_runner_auth_allowlist_injection_protection_and_no_shell(monkeypatch)
             },
         )
         assert ok.status_code == 200, ok.text
-        assert mock_run.call_count == 4
+        assert mock_run.call_count == 6
         for call in mock_run.call_args_list:
             cmd = call.args[0]
             assert isinstance(cmd, list)
@@ -144,6 +144,15 @@ def test_wp_runner_shared_releases_and_preserves_customer_plugins(monkeypatch, t
 
     with (
         patch.object(runner_mod, "_atomic_symlink", side_effect=fake_atomic_symlink),
+        patch.object(
+            runner_mod,
+            "_link_tenant_shared_layout_as_root",
+            return_value={
+                "linked_core": True,
+                "linked_mu_plugins": True,
+                "linked_base_plugins": ["litespeed-cache"],
+            },
+        ),
         patch.object(runner_mod.subprocess, "run", return_value=mock_proc) as mock_run,
     ):
         p_core = client.post(
@@ -182,6 +191,53 @@ def test_wp_runner_shared_releases_and_preserves_customer_plugins(monkeypatch, t
         for call in mock_run.call_args_list:
             assert call.kwargs.get("shell") is False
             assert "--allow-root" not in call.args[0]
+
+
+def test_wp_install_never_stats_tenant_home_directly_and_avoids_500(monkeypatch) -> None:
+    """Regression test for HTTP 500 when gonpe-runner lacks permission to stat /home/<domain>."""
+    monkeypatch.setenv("WP_RUNNER_API_TOKEN", "runner_secret_test_token")
+    runner_mod = _load_wp_runner_module()
+    client = TestClient(runner_mod.app)
+    headers = {"Authorization": "Bearer runner_secret_test_token"}
+
+    def wp_side_effect(cmd, **_kwargs):
+        if "config" in cmd and "get" in cmd:
+            return MagicMock(returncode=1, stdout="", stderr="Error: wp-config.php not found")
+        if "core" in cmd and "is-installed" in cmd:
+            return MagicMock(returncode=1, stdout="", stderr="")
+        return MagicMock(returncode=0, stdout="Success", stderr="")
+
+    with (
+        patch.object(
+            runner_mod,
+            "_link_tenant_shared_layout_as_root",
+            return_value={"linked_core": True, "linked_base_plugins": ["litespeed-cache"]},
+        ),
+        patch.object(runner_mod.subprocess, "run", side_effect=wp_side_effect) as mock_run,
+    ):
+        resp = client.post(
+            "/wp/install",
+            headers=headers,
+            json={
+                "domain_name": "cliente01.gon.pe",
+                "system_user": "gp_cli01",
+                "db_name": "db_cli01",
+                "db_user": "du_cli01",
+                "db_password": "StrongDbPassword123!",
+                "site_url": "https://cliente01.gon.pe",
+                "site_title": "Cliente 01",
+                "admin_user": "wpadmin01",
+                "admin_password": "StrongWpPassword123!",
+                "admin_email": "owner@cliente01.gon.pe",
+                "locale": "es_MX",
+                "use_shared_core": True,
+                "release_channel": "stable",
+                "base_plugins": ["litespeed-cache"],
+            },
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["shared_core"] is True
+        assert mock_run.call_count >= 5
 
 
 def _zip_bytes(files: dict[str, str]) -> bytes:

@@ -251,6 +251,28 @@ async def update_tenant_channel(
 
     hs, fqdn = row
     prev_channel = hs.wp_release_channel
+
+    # Verify target channel is actually installed on VPS 2 before switching any tenant
+    # (prevents leaving PROVISIONING/FAILED tenants stuck on an uninitialized channel).
+    try:
+        rel_status = await providers.wordpress.get_releases_status()
+        ch_info = (rel_status.get("channels") or {}).get(payload.channel.value) or {}
+        if not ch_info.get("core_ready"):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=(
+                    f"El canal '{payload.channel.value}' no está inicializado en VPS 2. "
+                    "Promueve primero una versión de WordPress Core a ese canal."
+                ),
+            )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"No se pudo verificar el estado del canal en VPS 2: {exc}",
+        ) from exc
+
     hs.wp_release_channel = payload.channel.value
 
     if payload.sync_now and hs.status == ServiceStatus.ACTIVE:

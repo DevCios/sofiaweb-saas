@@ -245,6 +245,16 @@ async def execute_rollout(
         sys_user = hs.cyberpanel_user or "gonpeuser"
         try:
             if component_type == WpComponentType.CORE:
+                # Re-materialize shared core hardlinks into tenant docroot AND upgrade DB,
+                # since tenant core entries live at real paths (not symlinks) for PHP __FILE__ resolution.
+                await wp_client.sync_tenant_release(
+                    domain_name=fqdn,
+                    system_user=sys_user,
+                    channel=channel.value,
+                    base_plugins=base_plugins,
+                    activate_plugins=[],
+                    run_db_upgrade=True,
+                )
                 await wp_client.upgrade_tenant_db(
                     domain_name=fqdn, system_user=sys_user, flush_cache=True
                 )

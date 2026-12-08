@@ -203,7 +203,10 @@ def _link_tenant_shared_layout(
     releases = get_releases_root()
     link_releases = tenant_releases_root or releases
     docroot = get_sites_root() / domain_name / "public_html"
-    docroot.mkdir(parents=True, exist_ok=True)
+    site_stat = (get_sites_root() / domain_name).stat()
+    docroot.mkdir(mode=0o755, parents=True, exist_ok=True)
+    os.chown(docroot, site_stat.st_uid, site_stat.st_gid)
+    docroot.chmod(0o755)
 
     linked_core = False
     materialized_core_entries = 0
@@ -228,7 +231,6 @@ def _link_tenant_shared_layout(
         linked_core = True
 
     wp_content = docroot / "wp-content"
-    site_stat = (get_sites_root() / domain_name).stat()
     writable_dirs = (
         wp_content,
         wp_content / "uploads",
@@ -273,12 +275,10 @@ def _link_tenant_shared_layout(
         # Only create or update if not already a customer-owned non-symlink directory
         if dest.is_symlink():
             try:
-                current_target = dest.resolve(strict=True)
-                desired_target = link_target.resolve(strict=True)
+                current_raw = os.readlink(dest)
             except OSError:
-                current_target = None
-                desired_target = link_target.resolve(strict=True)
-            if current_target != desired_target:
+                current_raw = None
+            if current_raw != str(link_target):
                 _atomic_symlink(link_target, dest)
             linked_plugins.append(slug)
         elif not dest.exists():
@@ -456,6 +456,7 @@ class WpVerifyRequest(BaseModel):
     domain_name: str
     system_user: str
     expected_https: bool = True
+    check_wp_db: bool = True
 
     @field_validator("domain_name")
     @classmethod
@@ -847,21 +848,21 @@ def wp_install(payload: WpInstallRequest) -> dict[str, Any]:
         "define('WP_AUTO_UPDATE_CORE', false);\n"
         "define('AUTOMATIC_UPDATER_DISABLED', true);\n"
     )
-    docroot = get_sites_root() / payload.domain_name / "public_html"
-    wp_config = docroot / "wp-config.php"
+    # Never stat() /home/<domain>/public_html directly from the unprivileged gonpe-runner process:
+    # CyberPanel isolates tenant home directories so direct filesystem access raises PermissionError (HTTP 500).
+    # Probe existing wp-config.php strictly via WP-CLI running as the tenant's isolated Linux user.
     config_matches = False
-    if wp_config.is_file():
-        try:
-            current_db_name = run_wp_cli(payload.system_user, payload.domain_name, ["config", "get", "DB_NAME"])
-            current_db_user = run_wp_cli(payload.system_user, payload.domain_name, ["config", "get", "DB_USER"])
-            current_db_host = run_wp_cli(payload.system_user, payload.domain_name, ["config", "get", "DB_HOST"])
-            config_matches = (
-                current_db_name == payload.db_name
-                and current_db_user == payload.db_user
-                and current_db_host == "localhost"
-            )
-        except HTTPException:
-            config_matches = False
+    try:
+        current_db_name = run_wp_cli(payload.system_user, payload.domain_name, ["config", "get", "DB_NAME"])
+        current_db_user = run_wp_cli(payload.system_user, payload.domain_name, ["config", "get", "DB_USER"])
+        current_db_host = run_wp_cli(payload.system_user, payload.domain_name, ["config", "get", "DB_HOST"])
+        config_matches = (
+            current_db_name == payload.db_name
+            and current_db_user == payload.db_user
+            and current_db_host == "localhost"
+        )
+    except HTTPException:
+        config_matches = False
 
     if not config_matches:
         run_wp_cli(
@@ -882,18 +883,18 @@ def wp_install(payload: WpInstallRequest) -> dict[str, Any]:
     # Fail here with the precise DB error before attempting the installer.
     run_wp_cli(payload.system_user, payload.domain_name, ["db", "check"])
 
-    core_check = subprocess.run(
-        [
-            "sudo", "-u", payload.system_user, "--", "wp",
-            f"--path={docroot}", "--no-color", "core", "is-installed",
-        ],
-        shell=False,
-        capture_output=True,
-        text=True,
-        timeout=60,
-        check=False,
-    )
-    if core_check.returncode != 0:
+    is_installed = True
+    try:
+        run_wp_cli(
+            payload.system_user,
+            payload.domain_name,
+            ["core", "is-installed"],
+            timeout_seconds=60.0,
+        )
+    except HTTPException:
+        is_installed = False
+
+    if not is_installed:
         run_wp_cli(
             payload.system_user,
             payload.domain_name,
@@ -969,11 +970,12 @@ def wp_configure(payload: WpConfigureRequest) -> dict[str, Any]:
 
 @app.post("/wp/verify", dependencies=[Depends(verify_bearer_token)])
 async def wp_verify(payload: WpVerifyRequest) -> dict[str, Any]:
-    try:
-        run_wp_cli(payload.system_user, payload.domain_name, ["db", "check"])
-    except HTTPException as exc:
-        detail = exc.detail if isinstance(exc.detail, str) else "No se pudo verificar MariaDB con WP-CLI."
-        return {"ok": False, "http_status": 0, "detail": detail[:200]}
+    if payload.check_wp_db:
+        try:
+            run_wp_cli(payload.system_user, payload.domain_name, ["db", "check"])
+        except HTTPException as exc:
+            detail = exc.detail if isinstance(exc.detail, str) else "No se pudo verificar MariaDB con WP-CLI."
+            return {"ok": False, "http_status": 0, "detail": detail[:200]}
 
     scheme = "https" if payload.expected_https else "http"
     url = f"{scheme}://{payload.domain_name}/?gonpe_verify={uuid.uuid4().hex}"
@@ -1022,6 +1024,38 @@ async def wp_verify(payload: WpVerifyRequest) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
+@app.get("/wp/releases/status", dependencies=[Depends(verify_bearer_token)])
+def get_releases_status() -> dict[str, Any]:
+    """Reports the actual on-disk state of shared WordPress channels on VPS 2."""
+    releases = get_releases_root()
+    channels: dict[str, dict[str, Any]] = {}
+    for ch in ("stable", "canary"):
+        core_link = releases / "core" / "channels" / ch
+        core_ready = core_link.is_dir() and (core_link / "wp-load.php").is_file()
+        core_version: str | None = None
+        if core_ready:
+            try:
+                core_version = core_link.resolve(strict=True).name
+            except OSError:
+                core_version = None
+        plugins_ready: dict[str, str] = {}
+        plugins_root = releases / "plugins"
+        if plugins_root.is_dir():
+            for plugin_dir in sorted(plugins_root.iterdir()):
+                ch_link = plugin_dir / "channels" / ch
+                if ch_link.is_dir():
+                    try:
+                        plugins_ready[plugin_dir.name] = ch_link.resolve(strict=True).name
+                    except OSError:
+                        continue
+        channels[ch] = {
+            "core_ready": core_ready,
+            "core_version": core_version,
+            "plugins": plugins_ready,
+        }
+    return {"ok": True, "channels": channels}
+
+
 @app.post("/wp/releases/core/stage", dependencies=[Depends(verify_bearer_token)])
 def stage_core_release(payload: CoreStageRequest) -> dict[str, Any]:
     target_dir = get_releases_root() / "core" / payload.version
@@ -1040,6 +1074,12 @@ def stage_core_release(payload: CoreStageRequest) -> dict[str, Any]:
             "--force",
         ],
     )
+    # Guarantee world-readable permissions so isolated tenant users can read/execute shared core PHP files.
+    for path in (target_dir, *target_dir.rglob("*")):
+        try:
+            path.chmod(0o755 if path.is_dir() else 0o644)
+        except PermissionError:
+            pass
     return {"ok": True, "component": "CORE", "version": payload.version, "path": str(target_dir)}
 
 

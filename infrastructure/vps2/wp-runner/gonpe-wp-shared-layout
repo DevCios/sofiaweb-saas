@@ -40,7 +40,11 @@ def normalize_channel_symlinks() -> None:
     for link in candidates:
         if not link.is_symlink():
             continue
-        target = link.resolve(strict=True)
+        try:
+            target = link.resolve(strict=True)
+        except OSError:
+            # Do not block provisioning of a healthy channel if an unrelated channel symlink is broken.
+            continue
         try:
             target.relative_to(root)
         except ValueError:

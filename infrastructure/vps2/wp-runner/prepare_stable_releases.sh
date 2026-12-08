@@ -34,11 +34,14 @@ post /wp/releases/plugins/stage '{"slug":"litespeed-cache","version":"7.9.3"}'
 post /wp/releases/plugins/stage '{"slug":"wp-mail-smtp","version":"4.10.4"}'
 post /wp/releases/plugins/stage '{"slug":"limit-login-attempts-reloaded","version":"3.4.4"}'
 
-# Promote only after all downloads completed. No tenant site is modified by these aliases.
-post /wp/releases/core/promote "{\"version\":\"${CORE_VERSION}\",\"channel\":\"stable\"}"
-post /wp/releases/plugins/promote '{"slug":"litespeed-cache","version":"7.9.3","channel":"stable"}'
-post /wp/releases/plugins/promote '{"slug":"wp-mail-smtp","version":"4.10.4","channel":"stable"}'
-post /wp/releases/plugins/promote '{"slug":"limit-login-attempts-reloaded","version":"3.4.4","channel":"stable"}'
+# Promote only after all downloads completed. Initialize both 'stable' and 'canary' channels
+# so VPS 2 matches the seeded DB baseline and canary tenants never fail with missing channel errors.
+for ch in stable canary; do
+  post /wp/releases/core/promote "{\"version\":\"${CORE_VERSION}\",\"channel\":\"${ch}\"}"
+  post /wp/releases/plugins/promote "{\"slug\":\"litespeed-cache\",\"version\":\"7.9.3\",\"channel\":\"${ch}\"}"
+  post /wp/releases/plugins/promote "{\"slug\":\"wp-mail-smtp\",\"version\":\"4.10.4\",\"channel\":\"${ch}\"}"
+  post /wp/releases/plugins/promote "{\"slug\":\"limit-login-attempts-reloaded\",\"version\":\"3.4.4\",\"channel\":\"${ch}\"}"
+done
 
 unset WP_RUNNER_API_TOKEN
 echo 'WP_STABLE_RELEASES_READY'

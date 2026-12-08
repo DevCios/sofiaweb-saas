@@ -146,10 +146,21 @@ class WordPressClient:
         }
         return await self._post("/wp/configure", payload, timeout=300.0)
 
-    async def verify_web_access(self, *, domain_name: str, system_user: str) -> dict[str, Any]:
+    async def verify_web_access(
+        self,
+        *,
+        domain_name: str,
+        system_user: str,
+        check_wp_db: bool = True,
+    ) -> dict[str, Any]:
         data = await self._post(
             "/wp/verify",
-            {"domain_name": domain_name, "system_user": system_user, "expected_https": True},
+            {
+                "domain_name": domain_name,
+                "system_user": system_user,
+                "expected_https": True,
+                "check_wp_db": check_wp_db,
+            },
             timeout=20.0,
         )
         if not data.get("ok"):
@@ -159,6 +170,19 @@ class WordPressClient:
         return data
 
     # --- ADR-009: Shared Core & Base Plugin Release Operations ---
+
+    async def get_releases_status(self) -> dict[str, Any]:
+        async with httpx.AsyncClient(
+            base_url=self.config.base_url,
+            timeout=15.0,
+            transport=self._transport,
+        ) as client:
+            resp = await client.get("/wp/releases/status", headers=self._headers())
+            if resp.status_code != 200:
+                raise WordPressProvisionError(
+                    f"WP-CLI runner falló en /wp/releases/status: HTTP {resp.status_code}"
+                )
+            return resp.json()
 
     async def stage_core_release(self, *, version: str, locale: str | None = None) -> dict[str, Any]:
         return await self._post(
