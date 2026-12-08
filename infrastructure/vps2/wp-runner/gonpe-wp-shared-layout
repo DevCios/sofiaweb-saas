@@ -2,19 +2,93 @@
 """Narrow root helper for changing shared WordPress links in one tenant docroot."""
 
 import json
+import fcntl
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
+import tempfile
 
 DOMAIN_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{1,61}[a-z0-9])?\.gon\.pe$")
 PLUGIN_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,63}$")
 RUNNER_DIR = "/opt/gonpe-wp-runner"
+RELEASES_ROOT = Path("/opt/gonpe/wp-releases")
+FSTAB = Path("/etc/fstab")
 
 
 def fail(message: str) -> None:
     print(message, file=sys.stderr)
     raise SystemExit(1)
+
+
+def normalize_channel_symlinks() -> None:
+    """Keep active channel links relative so they resolve inside a bind mount."""
+    root = RELEASES_ROOT.resolve(strict=True)
+    candidates = [
+        root / "core" / "channels" / channel
+        for channel in ("stable", "canary")
+    ]
+    candidates.extend(
+        root / "mu-plugins" / "channels" / channel
+        for channel in ("stable", "canary")
+    )
+    candidates.extend(
+        path
+        for path in (root / "plugins").glob("*/channels/*")
+        if path.name in {"stable", "canary"}
+    )
+    for link in candidates:
+        if not link.is_symlink():
+            continue
+        target = link.resolve(strict=True)
+        try:
+            target.relative_to(root)
+        except ValueError:
+            fail(f"release channel escapes releases root: {link}")
+        relative_target = os.path.relpath(target, link.parent)
+        fd, temp_name = tempfile.mkstemp(prefix=f".{link.name}.", dir=str(link.parent))
+        os.close(fd)
+        os.unlink(temp_name)
+        os.symlink(relative_target, temp_name)
+        os.replace(temp_name, link)
+
+
+def ensure_tenant_release_mount(domain: str) -> Path:
+    source = RELEASES_ROOT.resolve(strict=True)
+    target = Path("/home") / domain / ".gonpe-shared-releases"
+    target.parent.resolve(strict=True)
+    if target.is_symlink():
+        fail("tenant release mountpoint must not be a symlink")
+    target.mkdir(mode=0o755, exist_ok=True)
+    target.chmod(0o755)
+
+    entry = f"{source} {target} none bind,ro,nofail 0 0"
+    lines = FSTAB.read_text(encoding="utf-8").splitlines()
+    matching = [
+        line.strip()
+        for line in lines
+        if line.strip()
+        and not line.lstrip().startswith("#")
+        and len(line.split()) > 1
+        and line.split()[1] == str(target)
+    ]
+    if matching and matching != [entry]:
+        fail(f"conflicting /etc/fstab entry for tenant release mount: {target}")
+    if not matching:
+        with FSTAB.open("a", encoding="utf-8") as fstab:
+            fstab.write(f"\n{entry}\n")
+
+    mounted = subprocess.run(["mountpoint", "-q", str(target)], check=False).returncode == 0
+    if not mounted:
+        subprocess.run(["mount", "--bind", str(source), str(target)], check=True)
+    options = subprocess.run(
+        ["findmnt", "-n", "-o", "OPTIONS", "--target", str(target)],
+        check=True, capture_output=True, text=True,
+    ).stdout.strip().split(",")
+    if "ro" not in options:
+        subprocess.run(["mount", "-o", "remount,bind,ro", str(source), str(target)], check=True)
+    return target
 
 
 def main() -> None:
@@ -29,15 +103,20 @@ def main() -> None:
 
     os.environ.setdefault("WP_SITES_BASE_DIR", "/home")
     os.environ.setdefault("WP_RELEASES_BASE_DIR", "/opt/gonpe/wp-releases")
-    sys.path.insert(0, RUNNER_DIR)
-    from app import _link_tenant_shared_layout
+    with open("/run/lock/gonpe-wp-shared-layout.lock", "w", encoding="utf-8") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        normalize_channel_symlinks()
+        tenant_releases_root = ensure_tenant_release_mount(domain)
+        sys.path.insert(0, RUNNER_DIR)
+        from app import _link_tenant_shared_layout
 
-    result = _link_tenant_shared_layout(
-        domain_name=domain,
-        channel=channel,
-        base_plugins=plugins,
-        link_core=True,
-    )
+        result = _link_tenant_shared_layout(
+            domain_name=domain,
+            channel=channel,
+            base_plugins=plugins,
+            link_core=True,
+            tenant_releases_root=tenant_releases_root,
+        )
     print(json.dumps(result, separators=(",", ":")))
 
 

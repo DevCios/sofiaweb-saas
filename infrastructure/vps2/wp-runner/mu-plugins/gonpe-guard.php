@@ -35,7 +35,16 @@ add_filter('pre_site_transient_update_core', function () {
  */
 function gonpe_shared_releases_root(): string {
     $env = getenv('GONPE_WP_RELEASES_DIR');
-    return $env ? rtrim($env, '/') : '/opt/gonpe/wp-releases';
+    if ($env) {
+        return rtrim($env, '/');
+    }
+    if (defined('WP_CONTENT_DIR')) {
+        $tenantMount = dirname(dirname(WP_CONTENT_DIR)) . '/.gonpe-shared-releases';
+        if (is_dir($tenantMount)) {
+            return $tenantMount;
+        }
+    }
+    return '/opt/gonpe/wp-releases';
 }
 
 function gonpe_get_managed_plugin_slugs(): array {

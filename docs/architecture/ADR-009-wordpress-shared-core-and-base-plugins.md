@@ -50,18 +50,18 @@ Adoptar una **arquitectura híbrida de código compartido en solo-lectura con da
 
 ### 2.2 Estructura híbrida por tenant (`/home/<subdominio>/public_html`, usuario Linux aislado)
 
-- **Core compartido (read-only):** `wp-admin`, `wp-includes` y archivos raíz `*.php` enlazados por symlink hacia `/opt/gonpe/wp-releases/core/channels/<canal>/`.
+- **Core compartido (read-only):** `wp-admin`, `wp-includes` y archivos raíz `*.php` enlazados por symlink hacia `.gonpe-shared-releases/core/channels/<canal>/`, un bind mount de solo lectura dentro de `/home/<tenant>/`.
 - **Datos propios (aislados):** `wp-config.php`, base de datos MariaDB exclusiva y `wp-content/uploads/` pertenecen únicamente al usuario Linux del tenant.
-- **`wp-content/mu-plugins` (read-only):** enlazado a `/opt/gonpe/wp-releases/mu-plugins/channels/<canal>/`. Incluye `gonpe-guard.php`.
+- **`wp-content/mu-plugins` (read-only):** enlazado a `.gonpe-shared-releases/mu-plugins/channels/<canal>/`. Incluye `gonpe-guard.php`.
 - **`wp-content/plugins/` (híbrido y escribible por el tenant):**
-  - Cada **plugin base gestionado** se enlaza como symlink individual read-only hacia `/opt/gonpe/wp-releases/plugins/<slug>/channels/<canal>`.
+  - Cada **plugin base gestionado** se enlaza como symlink individual read-only hacia `.gonpe-shared-releases/plugins/<slug>/channels/<canal>`.
   - Cualquier **plugin propio del cliente** se instala normalmente como directorio propio dentro de `wp-content/plugins/<slug-cliente>` con permisos del usuario del tenant.
 
 ### 2.3 Control en `wp-admin` sin bloquear plugins del cliente (`gonpe-guard.php`)
 
 - **No se activa `DISALLOW_FILE_MODS`**, permitiendo que cada cliente instale/actualice/elimine sus propios plugins.
 - Se deshabilitan actualizaciones automáticas de Core (`WP_AUTO_UPDATE_CORE = false`).
-- `gonpe-guard.php` oculta y bloquea acciones de actualización y borrado **únicamente para el Core y los plugins base gestionados** (identificados vía `managed-plugins.json` o symlinks hacia `/opt/gonpe/wp-releases/`), mostrando la etiqueta *"Gestionado por GON.PE"*.
+- `gonpe-guard.php` oculta y bloquea acciones de actualización y borrado **únicamente para el Core y los plugins base gestionados** (identificados vía `managed-plugins.json` o symlinks hacia el bind mount del tenant), mostrando la etiqueta *"Gestionado por GON.PE"*.
 
 ### 2.4 Ciclo de vida independiente y Panel Administrativo
 
@@ -77,5 +77,5 @@ Adoptar una **arquitectura híbrida de código compartido en solo-lectura con da
   - Actualizaciones centralizadas separadas para WordPress Core y cada plugin base desde un solo panel, con auditoría y rollback en segundos.
   - Los clientes conservan libertad para instalar plugins propios sin comprometer archivos compartidos (protegidos por permisos OS `root` read-only).
 - **Trade-offs / Cuidados:**
-  - Requiere incluir `/opt/gonpe/wp-releases` como ruta permitida en solo-lectura en `open_basedir` de OpenLiteSpeed/PHP.
+  - El helper crea un bind mount persistente de solo lectura en `/home/<tenant>/.gonpe-shared-releases`; al estar bajo `VH_ROOT`, funciona con `restrained 1` sin abrir acceso al árbol global `/opt/gonpe/wp-releases`. PHP debe permitir lectura bajo `/home/<tenant>/` en `open_basedir`.
   - Los rollouts de Core deben ejecutar `wp core update-db` por tenant tras cambiar el symlink del canal.

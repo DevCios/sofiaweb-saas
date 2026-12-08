@@ -147,6 +147,7 @@ def _link_tenant_shared_layout(
     channel: str,
     base_plugins: list[str],
     link_core: bool = True,
+    tenant_releases_root: Path | None = None,
 ) -> dict[str, Any]:
     """Links a tenant docroot to the read-only shared core, mu-plugins, and base plugins.
 
@@ -154,6 +155,7 @@ def _link_tenant_shared_layout(
     plugins inside `wp-content/plugins/`.
     """
     releases = get_releases_root()
+    link_releases = tenant_releases_root or releases
     docroot = get_sites_root() / domain_name / "public_html"
     docroot.mkdir(parents=True, exist_ok=True)
 
@@ -164,6 +166,7 @@ def _link_tenant_shared_layout(
             if entry.name in SHARED_CORE_SKIP_ENTRIES:
                 continue
             dest = docroot / entry.name
+            link_target = link_releases / "core" / "channels" / channel / entry.name
             if dest.is_dir() and not dest.is_symlink():
                 # Older per-tenant WordPress installs have real wp-admin and
                 # wp-includes directories. Move these core-owned directories
@@ -173,7 +176,7 @@ def _link_tenant_shared_layout(
                 backup_dir.rmdir()
                 os.replace(dest, backup_dir)
                 try:
-                    _atomic_symlink(core_channel_link / entry.name, dest)
+                    _atomic_symlink(link_target, dest)
                 except Exception:
                     if dest.is_symlink() or dest.is_file():
                         dest.unlink()
@@ -184,9 +187,9 @@ def _link_tenant_shared_layout(
                 else:
                     shutil.rmtree(backup_dir)
             elif dest.is_symlink() or dest.is_file():
-                _atomic_symlink(core_channel_link / entry.name, dest)
+                _atomic_symlink(link_target, dest)
             elif not dest.exists():
-                _atomic_symlink(core_channel_link / entry.name, dest)
+                _atomic_symlink(link_target, dest)
         linked_core = True
 
     wp_content = docroot / "wp-content"
@@ -200,7 +203,7 @@ def _link_tenant_shared_layout(
     if mu_channel.exists():
         mu_dest = wp_content / "mu-plugins"
         if mu_dest.is_symlink() or not mu_dest.exists():
-            _atomic_symlink(mu_channel, mu_dest)
+            _atomic_symlink(link_releases / "mu-plugins" / "channels" / channel, mu_dest)
             linked_mu = True
 
     linked_plugins: list[str] = []
@@ -209,9 +212,10 @@ def _link_tenant_shared_layout(
         if not plugin_channel.exists():
             continue
         dest = plugins_dir / slug
+        link_target = link_releases / "plugins" / slug / "channels" / channel
         # Only create or update if not already a customer-owned non-symlink directory
         if dest.is_symlink() or not dest.exists():
-            _atomic_symlink(plugin_channel, dest)
+            _atomic_symlink(link_target, dest)
             linked_plugins.append(slug)
 
     return {
@@ -891,7 +895,7 @@ def promote_core_release(payload: CorePromoteRequest) -> dict[str, Any]:
             detail=f"Core release '{payload.version}' no está preparado en VPS 2.",
         )
     channel_link = get_releases_root() / "core" / "channels" / payload.channel
-    _atomic_symlink(target_dir, channel_link)
+    _atomic_symlink(Path(os.path.relpath(target_dir, channel_link.parent)), channel_link)
     return {
         "ok": True,
         "component": "CORE",
@@ -926,7 +930,7 @@ def promote_plugin_release(payload: PluginPromoteRequest) -> dict[str, Any]:
             detail=f"Plugin release '{payload.slug}@{payload.version}' no está preparado en VPS 2.",
         )
     channel_link = get_releases_root() / "plugins" / payload.slug / "channels" / payload.channel
-    _atomic_symlink(target_dir, channel_link)
+    _atomic_symlink(Path(os.path.relpath(target_dir, channel_link.parent)), channel_link)
     _update_managed_plugins_manifest(payload.slug, payload.channel, payload.version)
     return {
         "ok": True,
