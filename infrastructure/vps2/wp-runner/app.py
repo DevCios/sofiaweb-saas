@@ -995,22 +995,21 @@ def wp_configure(payload: WpConfigureRequest) -> dict[str, Any]:
         run_wp_cli(payload.system_user, payload.domain_name, ["theme", "install", payload.theme])
     run_wp_cli(payload.system_user, payload.domain_name, ["theme", "activate", payload.theme])
     if payload.smtp:
-        run_wp_cli(
-            payload.system_user,
-            payload.domain_name,
-            ["option", "update", "gonpe_smtp_host", payload.smtp.host],
-        )
-        run_wp_cli(
-            payload.system_user,
-            payload.domain_name,
-            ["option", "update", "gonpe_smtp_port", str(payload.smtp.port)],
-        )
-        run_wp_cli(
-            payload.system_user,
-            payload.domain_name,
-            ["option", "update", "gonpe_smtp_user", payload.smtp.username],
-        )
-    return {"ok": True, "theme": payload.theme}
+        smtp_constants = [
+            ("GONPE_SMTP_HOST", payload.smtp.host),
+            ("GONPE_SMTP_PORT", str(payload.smtp.port)),
+            ("GONPE_SMTP_ENCRYPTION", payload.smtp.encryption),
+            ("GONPE_SMTP_USER", payload.smtp.username),
+            ("GONPE_SMTP_PASS", payload.smtp.password),
+            ("GONPE_SMTP_FROM_NAME", payload.business_name),
+        ]
+        for const_name, const_val in smtp_constants:
+            run_wp_cli(
+                payload.system_user,
+                payload.domain_name,
+                ["config", "set", const_name, const_val, "--type=constant"],
+            )
+    return {"ok": True, "theme": payload.theme, "smtp_configured": bool(payload.smtp)}
 
 
 def _verify_web_via_local_resolve(domain_name: str, expected_https: bool, url: str) -> tuple[int, str, str]:

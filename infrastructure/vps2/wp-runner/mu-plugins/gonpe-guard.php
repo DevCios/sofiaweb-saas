@@ -142,3 +142,38 @@ add_filter('pre_delete_plugin', function ($delete, string $plugin_file) {
     }
     return $delete;
 }, 999, 2);
+
+/**
+ * 6. Configurar envío SMTP autenticado (mail.gon.pe:587 STARTTLS) desde constantes en wp-config.php.
+ *    Cualquier formulario de contacto o correo de WordPress (wp_mail) sale autenticado automáticamente.
+ */
+add_action('phpmailer_init', function ($phpmailer): void {
+    if (
+        !defined('GONPE_SMTP_HOST') || !GONPE_SMTP_HOST ||
+        !defined('GONPE_SMTP_USER') || !GONPE_SMTP_USER ||
+        !defined('GONPE_SMTP_PASS') || !GONPE_SMTP_PASS
+    ) {
+        return;
+    }
+
+    $phpmailer->isSMTP();
+    $phpmailer->Host       = (string) GONPE_SMTP_HOST;
+    $phpmailer->Port       = defined('GONPE_SMTP_PORT') ? (int) GONPE_SMTP_PORT : 587;
+    $phpmailer->SMTPAuth   = true;
+    $phpmailer->Username   = (string) GONPE_SMTP_USER;
+    $phpmailer->Password   = (string) GONPE_SMTP_PASS;
+    $phpmailer->SMTPSecure = defined('GONPE_SMTP_ENCRYPTION') ? (string) GONPE_SMTP_ENCRYPTION : 'tls';
+    $phpmailer->SMTPAutoTLS = true;
+
+    $fromEmail = (string) GONPE_SMTP_USER;
+    $fromName  = (defined('GONPE_SMTP_FROM_NAME') && GONPE_SMTP_FROM_NAME)
+        ? (string) GONPE_SMTP_FROM_NAME
+        : (string) get_bloginfo('name');
+
+    try {
+        $phpmailer->setFrom($fromEmail, $fromName, false);
+    } catch (\Throwable $e) {
+        $phpmailer->From     = $fromEmail;
+        $phpmailer->FromName = $fromName;
+    }
+}, 20);

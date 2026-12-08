@@ -242,6 +242,39 @@ def test_wp_install_never_stats_tenant_home_directly_and_avoids_500(monkeypatch)
         assert mock_run.call_count >= 5
 
 
+def test_wp_configure_writes_smtp_constants_to_wp_config_not_options(monkeypatch) -> None:
+    monkeypatch.setenv("WP_RUNNER_API_TOKEN", "runner_secret_test_token")
+    runner_mod = _load_wp_runner_module()
+    client = TestClient(runner_mod.app)
+    headers = {"Authorization": "Bearer runner_secret_test_token"}
+
+    mock_proc = MagicMock(returncode=0, stdout="astra\n", stderr="")
+    with patch.object(runner_mod.subprocess, "run", return_value=mock_proc) as mock_run:
+        resp = client.post(
+            "/wp/configure",
+            headers=headers,
+            json={
+                "domain_name": "negocio.gon.pe",
+                "system_user": "gp_test01",
+                "theme": "astra",
+                "business_name": "Mi Negocio SAC",
+                "blogdescription": "Descripción",
+                "smtp": {
+                    "host": "mail.gon.pe",
+                    "port": 587,
+                    "encryption": "tls",
+                    "username": "contacto@negocio.gon.pe",
+                    "password": "SmtpSecretPassword123!",
+                },
+            },
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["smtp_configured"] is True
+        cmds = [c.args[0] for c in mock_run.call_args_list]
+        assert any("GONPE_SMTP_PASS" in cmd and "--type=constant" in cmd for cmd in cmds)
+        assert not any("option" in cmd and "gonpe_smtp_host" in cmd for cmd in cmds)
+
+
 def _zip_bytes(files: dict[str, str]) -> bytes:
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as archive:
