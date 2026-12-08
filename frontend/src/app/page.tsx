@@ -108,7 +108,7 @@ export default function HomePage() {
             Aprovisionamiento automatizado bajo gon.pe
           </div>
           <h1 className="mx-auto max-w-4xl text-4xl font-extrabold tracking-tight text-slate-900 sm:text-5xl lg:text-6xl">
-            Tu sitio web y correo empresarial en{" "}
+            Tu página web y correo empresarial en{" "}
             <span className="text-indigo-600">tunegocio.gon.pe</span>
           </h1>
           <p className="mx-auto mt-5 max-w-2xl text-lg text-slate-600">
