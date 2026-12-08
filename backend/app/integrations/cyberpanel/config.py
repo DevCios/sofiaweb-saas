@@ -9,6 +9,7 @@ class CyberPanelConfig(BaseSettings):
     CYBERPANEL_API_URL: str = "https://10.50.0.2:8090"
     CYBERPANEL_ADMIN_USER: str = "admin"
     CYBERPANEL_ADMIN_PASS: str = ""
+    CYBERPANEL_API_TOKEN: str = ""
     CYBERPANEL_DEFAULT_PACKAGE: str = "Default"
     CYBERPANEL_PHP_VERSION: str = "PHP 8.2"
     CYBERPANEL_VERIFY_TLS: bool = False  # Over WireGuard private interface with self-signed panel cert

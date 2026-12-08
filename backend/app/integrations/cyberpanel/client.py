@@ -39,6 +39,31 @@ class CyberPanelClient:
             data = resp.json()
             return data if isinstance(data, dict) else {"raw": data}
 
+    async def _cloud_post(self, controller: str, payload: dict[str, Any]) -> dict[str, Any]:
+        token = self.config.CYBERPANEL_API_TOKEN.strip()
+        if not token:
+            raise CyberPanelConfigError("CYBERPANEL_API_TOKEN no está configurado.")
+        body = {
+            **payload,
+            "serverUserName": self.config.CYBERPANEL_ADMIN_USER,
+            "controller": controller,
+        }
+        async with httpx.AsyncClient(
+            base_url=self.config.base_url,
+            timeout=self.config.CYBERPANEL_TIMEOUT_SECONDS,
+            verify=self.config.CYBERPANEL_VERIFY_TLS,
+            transport=self._transport,
+        ) as client:
+            resp = await client.post(
+                "/cloudAPI/",
+                json=body,
+                headers={"Authorization": f"Basic {token}"},
+            )
+            if resp.status_code != 200:
+                raise CyberPanelAPIError(f"CyberPanel HTTP {resp.status_code} en /cloudAPI/ ({controller})")
+            data = resp.json()
+            return data if isinstance(data, dict) else {"raw": data}
+
     async def create_website(
         self,
         *,
@@ -77,8 +102,8 @@ class CyberPanelClient:
         db_user: str,
         db_password: str,
     ) -> dict[str, Any]:
-        data = await self._post(
-            "/dataBases/submitDBCreation",
+        data = await self._cloud_post(
+            "submitDBCreation",
             {
                 "databaseWebsite": domain_name,
                 "dbName": db_name,
