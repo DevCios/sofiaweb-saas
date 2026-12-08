@@ -108,7 +108,7 @@ class WordPressClient:
             "release_channel": release_channel,
             "base_plugins": base_plugins or [],
         }
-        return await self._post("/wp/install", payload)
+        return await self._post("/wp/install", payload, timeout=300.0)
 
     async def configure_wordpress(
         self,
@@ -144,7 +144,7 @@ class WordPressClient:
             if smtp_user
             else None,
         }
-        return await self._post("/wp/configure", payload)
+        return await self._post("/wp/configure", payload, timeout=300.0)
 
     async def verify_web_access(self, *, domain_name: str, system_user: str) -> dict[str, Any]:
         data = await self._post(

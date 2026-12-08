@@ -56,7 +56,10 @@ def normalize_channel_symlinks() -> None:
 
 def ensure_tenant_release_mount(domain: str) -> Path:
     source = RELEASES_ROOT.resolve(strict=True)
-    target = Path("/home") / domain / ".gonpe-shared-releases"
+    tenant_home = Path("/home") / domain
+    if tenant_home.is_symlink() or tenant_home.resolve(strict=True).parent != Path("/home"):
+        fail("tenant home must be a real directory directly under /home")
+    target = tenant_home / ".gonpe-shared-releases"
     target.parent.resolve(strict=True)
     if target.is_symlink():
         fail("tenant release mountpoint must not be a symlink")
@@ -102,8 +105,10 @@ def main() -> None:
     if any(not PLUGIN_RE.fullmatch(slug) for slug in plugins):
         fail("invalid base plugin slug")
 
-    os.environ.setdefault("WP_SITES_BASE_DIR", "/home")
-    os.environ.setdefault("WP_RELEASES_BASE_DIR", "/opt/gonpe/wp-releases")
+    # This root helper always operates on the canonical tenant and release trees.
+    # Do not let service environment overrides redirect privileged filesystem writes.
+    os.environ["WP_SITES_BASE_DIR"] = "/home"
+    os.environ["WP_RELEASES_BASE_DIR"] = "/opt/gonpe/wp-releases"
     with open("/run/lock/gonpe-wp-shared-layout.lock", "w", encoding="utf-8") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         normalize_channel_symlinks()

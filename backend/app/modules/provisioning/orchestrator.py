@@ -102,12 +102,24 @@ async def execute_provisioning_job(
     - Purges temporary wizard credentials upon successful completion.
     """
     job = (
-        await db.execute(select(ProvisioningJob).where(ProvisioningJob.id == job_id))
+        await db.execute(
+            select(ProvisioningJob).where(ProvisioningJob.id == job_id).with_for_update()
+        )
     ).scalar_one_or_none()
     if not job:
         raise ValueError(f"ProvisioningJob {job_id} no existe.")
 
     if job.status == ProvisioningJobStatus.COMPLETED:
+        return job
+
+    now = utc_now()
+    if (
+        job.status == ProvisioningJobStatus.RUNNING
+        and job.started_at is not None
+        and now - job.started_at < timedelta(minutes=30)
+    ):
+        # A queue delivery and an admin click can arrive together. The row lock serializes
+        # them; after the first commits RUNNING, the second observes it and must not replay.
         return job
 
     steps = (
@@ -134,11 +146,10 @@ async def execute_provisioning_job(
 
     _plan_name, limits = extract_plan_limits(order)
 
-    now = utc_now()
     job.status = ProvisioningJobStatus.RUNNING
     job.attempts += 1
-    if job.started_at is None:
-        job.started_at = now
+    job.started_at = now
+    job.finished_at = None
     job.error_summary = None
     if order.status == OrderStatus.PROVISIONING_FAILED:
         order.status = OrderStatus.PROVISIONING

@@ -206,20 +206,51 @@ def _link_tenant_shared_layout(
     docroot.mkdir(parents=True, exist_ok=True)
 
     linked_core = False
+    materialized_core_entries = 0
     core_channel_link = releases / "core" / "channels" / channel
-    if link_core and core_channel_link.exists():
+    if link_core and not core_channel_link.is_dir():
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=f"El canal compartido de WordPress no está instalado: {channel}.",
+        )
+    if link_core:
         for entry in core_channel_link.iterdir():
             if entry.name in SHARED_CORE_SKIP_ENTRIES:
                 continue
             dest = docroot / entry.name
             _replace_with_tenant_core_entry(entry, dest)
+            materialized_core_entries += 1
+        if materialized_core_entries == 0 or not (docroot / "wp-load.php").is_file():
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=f"El canal WordPress {channel} está vacío o incompleto (wp-load.php ausente).",
+            )
         linked_core = True
 
     wp_content = docroot / "wp-content"
-    (wp_content / "uploads").mkdir(parents=True, exist_ok=True)
-    (wp_content / "themes").mkdir(parents=True, exist_ok=True)
+    site_stat = (get_sites_root() / domain_name).stat()
+    writable_dirs = (
+        wp_content,
+        wp_content / "uploads",
+        wp_content / "themes",
+        wp_content / "plugins",
+        wp_content / "upgrade",
+    )
+    for writable_dir in writable_dirs:
+        if writable_dir.is_symlink():
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Se rechazó un directorio WordPress enlazado inesperadamente: {writable_dir.name}.",
+            )
+        writable_dir.mkdir(mode=0o755, parents=True, exist_ok=True)
+        if not writable_dir.is_dir():
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"La ruta WordPress esperada no es un directorio: {writable_dir.name}.",
+            )
+        os.chown(writable_dir, site_stat.st_uid, site_stat.st_gid)
+        writable_dir.chmod(0o755)
     plugins_dir = wp_content / "plugins"
-    plugins_dir.mkdir(parents=True, exist_ok=True)
 
     mu_channel = releases / "mu-plugins" / "channels" / channel
     linked_mu = False
@@ -233,16 +264,30 @@ def _link_tenant_shared_layout(
     for slug in base_plugins:
         plugin_channel = releases / "plugins" / slug / "channels" / channel
         if not plugin_channel.exists():
-            continue
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=f"El plugin base {slug} no está instalado en el canal {channel}.",
+            )
         dest = plugins_dir / slug
         link_target = link_releases / "plugins" / slug / "channels" / channel
         # Only create or update if not already a customer-owned non-symlink directory
-        if dest.is_symlink() or not dest.exists():
+        if dest.is_symlink():
+            try:
+                current_target = dest.resolve(strict=True)
+                desired_target = link_target.resolve(strict=True)
+            except OSError:
+                current_target = None
+                desired_target = link_target.resolve(strict=True)
+            if current_target != desired_target:
+                _atomic_symlink(link_target, dest)
+            linked_plugins.append(slug)
+        elif not dest.exists():
             _atomic_symlink(link_target, dest)
             linked_plugins.append(slug)
 
     return {
         "linked_core": linked_core,
+        "materialized_core_entries": materialized_core_entries,
         "linked_mu_plugins": linked_mu,
         "linked_base_plugins": linked_plugins,
     }
@@ -570,7 +615,13 @@ class TenantUpgradeDbRequest(BaseModel):
         return v
 
 
-def run_wp_cli(system_user: str, domain_name: str, wp_args: list[str]) -> str:
+def run_wp_cli(
+    system_user: str,
+    domain_name: str,
+    wp_args: list[str],
+    *,
+    timeout_seconds: float = 180.0,
+) -> str:
     """Executes WP-CLI without a shell under the site's isolated Linux user."""
     docroot = str(get_sites_root() / domain_name / "public_html")
     cmd = [
@@ -583,14 +634,20 @@ def run_wp_cli(system_user: str, domain_name: str, wp_args: list[str]) -> str:
         "--no-color",
         *wp_args,
     ]
-    proc = subprocess.run(
-        cmd,
-        shell=False,
-        capture_output=True,
-        text=True,
-        timeout=90,
-        check=False,
-    )
+    try:
+        proc = subprocess.run(
+            cmd,
+            shell=False,
+            capture_output=True,
+            text=True,
+            timeout=timeout_seconds,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise HTTPException(
+            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+            detail=f"WP-CLI agotó el límite de {int(timeout_seconds)}s en {wp_args[:2]}.",
+        ) from exc
     if proc.returncode != 0:
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
@@ -788,35 +845,68 @@ def wp_install(payload: WpInstallRequest) -> dict[str, Any]:
         "define('WP_AUTO_UPDATE_CORE', false);\n"
         "define('AUTOMATIC_UPDATER_DISABLED', true);\n"
     )
-    run_wp_cli(
-        payload.system_user,
-        payload.domain_name,
+    docroot = get_sites_root() / payload.domain_name / "public_html"
+    wp_config = docroot / "wp-config.php"
+    config_matches = False
+    if wp_config.is_file():
+        try:
+            current_db_name = run_wp_cli(payload.system_user, payload.domain_name, ["config", "get", "DB_NAME"])
+            current_db_user = run_wp_cli(payload.system_user, payload.domain_name, ["config", "get", "DB_USER"])
+            current_db_host = run_wp_cli(payload.system_user, payload.domain_name, ["config", "get", "DB_HOST"])
+            config_matches = (
+                current_db_name == payload.db_name
+                and current_db_user == payload.db_user
+                and current_db_host == "localhost"
+            )
+        except HTTPException:
+            config_matches = False
+
+    if not config_matches:
+        run_wp_cli(
+            payload.system_user,
+            payload.domain_name,
+            [
+                "config",
+                "create",
+                f"--dbname={payload.db_name}",
+                f"--dbuser={payload.db_user}",
+                f"--dbpass={payload.db_password}",
+                "--dbhost=localhost",
+                f"--extra-php={extra_php}",
+                "--force",
+            ],
+        )
+
+    # Fail here with the precise DB error before attempting the installer.
+    run_wp_cli(payload.system_user, payload.domain_name, ["db", "check"])
+
+    core_check = subprocess.run(
         [
-            "config",
-            "create",
-            f"--dbname={payload.db_name}",
-            f"--dbuser={payload.db_user}",
-            f"--dbpass={payload.db_password}",
-            "--dbhost=localhost",
-            f"--extra-php={extra_php}",
-            "--force",
+            "sudo", "-u", payload.system_user, "--", "wp",
+            f"--path={docroot}", "--no-color", "core", "is-installed",
         ],
+        shell=False,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
     )
-    run_wp_cli(
-        payload.system_user,
-        payload.domain_name,
-        [
-            "core",
-            "install",
-            f"--url=https://{payload.domain_name}",
-            f"--title={payload.site_title}",
-            f"--admin_user={payload.admin_user}",
-            f"--admin_password={payload.admin_password}",
-            f"--admin_email={payload.admin_email}",
-            f"--locale={payload.locale}",
-            "--skip-email",
-        ],
-    )
+    if core_check.returncode != 0:
+        run_wp_cli(
+            payload.system_user,
+            payload.domain_name,
+            [
+                "core",
+                "install",
+                f"--url={payload.site_url}",
+                f"--title={payload.site_title}",
+                f"--admin_user={payload.admin_user}",
+                f"--admin_password={payload.admin_password}",
+                f"--admin_email={payload.admin_email}",
+                f"--locale={payload.locale}",
+                "--skip-email",
+            ],
+        )
     for slug in shared_meta["linked_base_plugins"]:
         run_wp_cli(
             payload.system_user,
@@ -850,11 +940,12 @@ def wp_configure(payload: WpConfigureRequest) -> dict[str, Any]:
         payload.domain_name,
         ["rewrite", "structure", payload.permalink_structure, "--hard"],
     )
-    run_wp_cli(
-        payload.system_user,
-        payload.domain_name,
-        ["theme", "install", payload.theme, "--activate"],
+    installed_themes = set(
+        run_wp_cli(payload.system_user, payload.domain_name, ["theme", "list", "--field=name"]).splitlines()
     )
+    if payload.theme not in installed_themes:
+        run_wp_cli(payload.system_user, payload.domain_name, ["theme", "install", payload.theme])
+    run_wp_cli(payload.system_user, payload.domain_name, ["theme", "activate", payload.theme])
     if payload.smtp:
         run_wp_cli(
             payload.system_user,
@@ -883,12 +974,18 @@ async def wp_verify(payload: WpVerifyRequest) -> dict[str, Any]:
         return {"ok": False, "http_status": 0, "detail": detail[:200]}
 
     scheme = "https" if payload.expected_https else "http"
-    url = f"{scheme}://{payload.domain_name}/"
+    url = f"{scheme}://{payload.domain_name}/?gonpe_verify={uuid.uuid4().hex}"
     try:
-        async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as client:
+        async with httpx.AsyncClient(
+            timeout=20.0,
+            follow_redirects=True,
+            headers={"Cache-Control": "no-cache, no-store", "Pragma": "no-cache"},
+        ) as client:
             resp = await client.get(url)
             body_lower = resp.text[:200_000].lower()
             setup_config = resp.url.path.rstrip("/").endswith("/wp-admin/setup-config.php")
+            wrong_host = (resp.url.host or "").lower() != payload.domain_name
+            wrong_scheme = payload.expected_https and resp.url.scheme != "https"
             database_error = any(
                 marker in body_lower
                 for marker in (
@@ -898,10 +995,15 @@ async def wp_verify(payload: WpVerifyRequest) -> dict[str, Any]:
                 )
             )
             ok = resp.status_code == 200 and not setup_config and not database_error
+            ok = ok and not wrong_host and not wrong_scheme
             if setup_config:
                 detail = "WordPress redirigió a setup-config.php; no detectó el wp-config.php del tenant."
             elif database_error:
                 detail = "WordPress mostró el error de conexión con la base de datos."
+            elif wrong_host:
+                detail = f"El sitio redirigió al host {resp.url.host}; se esperaba {payload.domain_name}."
+            elif wrong_scheme:
+                detail = "El sitio no terminó la redirección en HTTPS."
             else:
                 detail = "OK" if ok else f"HTTP {resp.status_code}"
             return {
