@@ -1013,6 +1013,38 @@ def wp_configure(payload: WpConfigureRequest) -> dict[str, Any]:
     return {"ok": True, "theme": payload.theme}
 
 
+def _verify_web_via_local_resolve(domain_name: str, expected_https: bool, url: str) -> tuple[int, str, str]:
+    """Verifies the live OpenLiteSpeed vhost and real TLS cert via loopback --resolve (immune to local NXDOMAIN cache)."""
+    port = 443 if expected_https else 80
+    marker = "\n__GONPE_META__:"
+    cmd = [
+        "curl",
+        "-sS",
+        "-L",
+        "--max-time",
+        "20",
+        "--resolve",
+        f"{domain_name}:{port}:127.0.0.1",
+        "-H",
+        "Cache-Control: no-cache, no-store",
+        "-H",
+        "Pragma: no-cache",
+        "-w",
+        f"{marker}%{{http_code}} %{{url_effective}}",
+        url,
+    ]
+    proc = subprocess.run(cmd, shell=False, capture_output=True, text=True, timeout=25, check=False)
+    if proc.returncode != 0:
+        raise RuntimeError(proc.stderr.strip()[:200] or f"curl falló con código {proc.returncode}")
+    if marker not in proc.stdout:
+        raise RuntimeError("Respuesta inesperada al verificar vía loopback TLS.")
+    body, meta = proc.stdout.rsplit(marker, 1)
+    parts = meta.strip().split(" ", 1)
+    http_code = int(parts[0])
+    final_url = parts[1] if len(parts) > 1 else url
+    return http_code, final_url, body
+
+
 @app.post("/wp/verify", dependencies=[Depends(verify_bearer_token)])
 async def wp_verify(payload: WpVerifyRequest) -> dict[str, Any]:
     if payload.check_wp_db:
@@ -1025,41 +1057,53 @@ async def wp_verify(payload: WpVerifyRequest) -> dict[str, Any]:
     scheme = "https" if payload.expected_https else "http"
     url = f"{scheme}://{payload.domain_name}/?gonpe_verify={uuid.uuid4().hex}"
     try:
-        async with httpx.AsyncClient(
-            timeout=20.0,
-            follow_redirects=True,
-            headers={"Cache-Control": "no-cache, no-store", "Pragma": "no-cache"},
-        ) as client:
-            resp = await client.get(url)
-            body_lower = resp.text[:200_000].lower()
-            setup_config = resp.url.path.rstrip("/").endswith("/wp-admin/setup-config.php")
-            wrong_host = (resp.url.host or "").lower() != payload.domain_name
-            wrong_scheme = payload.expected_https and resp.url.scheme != "https"
-            database_error = any(
-                marker in body_lower
-                for marker in (
-                    "error al establecer una conexión con la base de datos",
-                    "error establishing a database connection",
-                    "error establishing a database connection.",
-                )
+        try:
+            async with httpx.AsyncClient(
+                timeout=20.0,
+                follow_redirects=True,
+                headers={"Cache-Control": "no-cache, no-store", "Pragma": "no-cache"},
+            ) as client:
+                resp = await client.get(url)
+                http_status = resp.status_code
+                final_url = httpx.URL(str(resp.url))
+                body_lower = resp.text[:200_000].lower()
+        except httpx.ConnectError as exc:
+            if "name or service not known" not in str(exc).lower() and "temporary failure in name resolution" not in str(exc).lower():
+                raise
+            http_status, final_url_str, body = _verify_web_via_local_resolve(
+                payload.domain_name, payload.expected_https, url
             )
-            ok = resp.status_code == 200 and not setup_config and not database_error
-            ok = ok and not wrong_host and not wrong_scheme
-            if setup_config:
-                detail = "WordPress redirigió a setup-config.php; no detectó el wp-config.php del tenant."
-            elif database_error:
-                detail = "WordPress mostró el error de conexión con la base de datos."
-            elif wrong_host:
-                detail = f"El sitio redirigió al host {resp.url.host}; se esperaba {payload.domain_name}."
-            elif wrong_scheme:
-                detail = "El sitio no terminó la redirección en HTTPS."
-            else:
-                detail = "OK" if ok else f"HTTP {resp.status_code}"
-            return {
-                "ok": ok,
-                "http_status": resp.status_code,
-                "detail": detail,
-            }
+            final_url = httpx.URL(final_url_str)
+            body_lower = body[:200_000].lower()
+
+        setup_config = final_url.path.rstrip("/").endswith("/wp-admin/setup-config.php")
+        wrong_host = (final_url.host or "").lower() != payload.domain_name
+        wrong_scheme = payload.expected_https and final_url.scheme != "https"
+        database_error = any(
+            marker in body_lower
+            for marker in (
+                "error al establecer una conexión con la base de datos",
+                "error establishing a database connection",
+                "error establishing a database connection.",
+            )
+        )
+        ok = http_status == 200 and not setup_config and not database_error
+        ok = ok and not wrong_host and not wrong_scheme
+        if setup_config:
+            detail = "WordPress redirigió a setup-config.php; no detectó el wp-config.php del tenant."
+        elif database_error:
+            detail = "WordPress mostró el error de conexión con la base de datos."
+        elif wrong_host:
+            detail = f"El sitio redirigió al host {final_url.host}; se esperaba {payload.domain_name}."
+        elif wrong_scheme:
+            detail = "El sitio no terminó la redirección en HTTPS."
+        else:
+            detail = "OK" if ok else f"HTTP {http_status}"
+        return {
+            "ok": ok,
+            "http_status": http_status,
+            "detail": detail,
+        }
     except Exception as exc:
         return {"ok": False, "http_status": 0, "detail": str(exc)[:200]}
 
