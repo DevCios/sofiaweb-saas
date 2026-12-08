@@ -51,6 +51,29 @@ def _safe_identifier(prefix: str, label: str, max_len: int = 16) -> str:
     return f"{base}{secrets.token_hex(2)}"[:max_len]
 
 
+def _normalize_mailu_dkim_txt(raw_dkim: str) -> str:
+    """Extrae un valor TXT DKIM limpio (`v=DKIM1; k=rsa; p=...`) desde cualquier formato de Mailu.
+
+    Mailu 2024.06+ devuelve `dns_dkim` como línea completa de zona DNS:
+      dkim._domainkey.ejemplo.gon.pe. 600 IN TXT "v=DKIM1; k=rsa; p=MIIBIjAN..."
+    Versiones anteriores devolvían `dkim_publickey` con solo la clave base64.
+    """
+    value = str(raw_dkim).strip()
+    # Si viene como línea de zona DNS (ej. `... IN TXT "..."`), extrae y concatena los bloques entre comillas
+    if "IN TXT" in value.upper():
+        quoted_parts = re.findall(r'"([^"]*)"', value)
+        if quoted_parts:
+            value = "".join(quoted_parts).strip()
+        else:
+            value = re.split(r"\bIN\s+TXT\b", value, maxsplit=1, flags=re.IGNORECASE)[-1].strip()
+    # Quita comillas externas si existieran
+    if value.startswith('"') and value.endswith('"') and len(value) >= 2:
+        value = value[1:-1].strip()
+    if not value.startswith("v=DKIM1"):
+        return f"v=DKIM1; k=rsa; p={value}"
+    return value
+
+
 async def _upsert_dns_record_row(
     db: AsyncSession,
     *,
@@ -553,10 +576,7 @@ async def execute_provisioning_job(
             dkim_record = dom_info.get("dkim_publickey") or dom_info.get("dns_dkim")
             if not dkim_record:
                 raise RuntimeError(f"Mailu no devolvió clave pública DKIM para {fqdn}.")
-            if not str(dkim_record).startswith("v=DKIM1"):
-                dkim_txt = f"v=DKIM1; k=rsa; p={dkim_record}"
-            else:
-                dkim_txt = str(dkim_record)
+            dkim_txt = _normalize_mailu_dkim_txt(str(dkim_record))
 
             dkim_name = f"{ed.dkim_selector}._domainkey.{fqdn}"
             rec = await providers.powerdns.upsert_record(

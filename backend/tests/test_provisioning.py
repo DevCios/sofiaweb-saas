@@ -127,7 +127,13 @@ class FakeVps2Infra:
             dom = request.url.path.split("/")[-1]
             return httpx.Response(
                 200,
-                json={"name": dom, "dkim_publickey": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMOCKKEY"},
+                json={
+                    "name": dom,
+                    "dns_dkim": (
+                        f'dkim._domainkey.{dom}. 600 IN TXT '
+                        '"v=DKIM1; k=rsa; p=MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMOCKKEY"'
+                    ),
+                },
             )
 
         if request.method == "POST" and request.url.path == "/api/v1/user":
@@ -333,3 +339,31 @@ async def test_failed_verification_never_marks_service_active(
         assert svcs["email_services"][0]["status"] != "ACTIVE"
     finally:
         app.dependency_overrides.pop(get_provisioning_providers, None)
+
+
+def test_normalize_mailu_dkim_txt_handles_zone_line_and_raw_key() -> None:
+    from app.modules.provisioning.orchestrator import _normalize_mailu_dkim_txt
+
+    zone_line = (
+        'dkim._domainkey.minegocio.gon.pe. 600 IN TXT '
+        '"v=DKIM1; k=rsa; p=MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMOCKKEY"'
+    )
+    assert (
+        _normalize_mailu_dkim_txt(zone_line)
+        == "v=DKIM1; k=rsa; p=MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMOCKKEY"
+    )
+
+    chunked_zone_line = (
+        'dkim._domainkey.minegocio.gon.pe. 600 IN TXT '
+        '"v=DKIM1; k=rsa; p=PART1" "PART2"'
+    )
+    assert _normalize_mailu_dkim_txt(chunked_zone_line) == "v=DKIM1; k=rsa; p=PART1PART2"
+
+    assert (
+        _normalize_mailu_dkim_txt("v=DKIM1; k=rsa; p=ALREADYCLEAN")
+        == "v=DKIM1; k=rsa; p=ALREADYCLEAN"
+    )
+    assert (
+        _normalize_mailu_dkim_txt("MIIBIjANRAWBASE64")
+        == "v=DKIM1; k=rsa; p=MIIBIjANRAWBASE64"
+    )
