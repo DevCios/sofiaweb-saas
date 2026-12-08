@@ -125,7 +125,7 @@ class CyberPanelClient:
         return data
 
     async def issue_ssl(self, *, domain_name: str) -> dict[str, Any]:
-        data = await self._post("/api/issueSSL", {"domainName": domain_name})
+        data = await self._cloud_post("issueSSL", {"domainName": domain_name})
         if data.get("SSL") != 1 and data.get("status") != 1:
             raise CyberPanelAPIError(
                 f"CyberPanel issueSSL falló para {domain_name}: {data.get('error_message')}"
