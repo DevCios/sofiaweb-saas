@@ -740,7 +740,6 @@ def wp_install(payload: WpInstallRequest) -> dict[str, Any]:
             domain_name=payload.domain_name,
             channel=payload.release_channel,
             base_plugins=payload.base_plugins,
-            link_core=True,
         )
 
     if not shared_meta["linked_core"]:
@@ -944,7 +943,6 @@ def sync_tenant_release(payload: TenantSyncRequest) -> dict[str, Any]:
         domain_name=payload.domain_name,
         channel=payload.channel,
         base_plugins=payload.base_plugins,
-        link_core=True,
     )
     for slug in payload.activate_plugins:
         run_wp_cli(
