@@ -43,6 +43,12 @@ class CyberPanelClient:
         token = self.config.CYBERPANEL_API_TOKEN.strip()
         if not token:
             raise CyberPanelConfigError("CYBERPANEL_API_TOKEN no está configurado.")
+        # CyberPanel stores some API keys with the "Basic " scheme already included.
+        # Normalize it here so the outgoing header never becomes "Basic Basic ...".
+        for prefix in ("Basic ", "Bearer "):
+            if token.startswith(prefix):
+                token = token[len(prefix):].strip()
+                break
         body = {
             **payload,
             "serverUserName": self.config.CYBERPANEL_ADMIN_USER,
