@@ -254,7 +254,7 @@ async def test_provisioning_failure_resume_idempotency_purge_and_anti_idor(
         # Verify createWebsite and wp/install were NOT called a second time
         assert fake_vps2.cyberpanel_calls.count("/api/createWebsite") == 1
         assert fake_vps2.wp_calls.count("/wp/install") == 1
-        assert "/api/issueSSL" in fake_vps2.cyberpanel_calls
+        assert "/cloudAPI/" in fake_vps2.cyberpanel_calls
         assert "/wp/verify" in fake_vps2.wp_calls
 
         # Verify explicit DNS records (A, MX, SPF TXT, DMARC TXT, DKIM TXT) exist in PowerDNS

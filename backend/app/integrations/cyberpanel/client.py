@@ -161,13 +161,27 @@ class CyberPanelClient:
             f"{last_data.get('error_message') or last_data.get('errorMessage') or last_data}"
         )
 
-    async def issue_ssl(self, *, domain_name: str) -> dict[str, Any]:
-        data = await self._cloud_post("issueSSL", {"virtualHost": domain_name})
-        if data.get("SSL") != 1 and data.get("status") != 1:
-            raise CyberPanelAPIError(
-                f"CyberPanel issueSSL falló para {domain_name}: {data.get('error_message')}"
-            )
-        return data
+    async def issue_ssl(
+        self,
+        *,
+        domain_name: str,
+        max_attempts: int = 4,
+        retry_delays: tuple[float, ...] = (10.0, 15.0, 20.0),
+    ) -> dict[str, Any]:
+        """Issues TLS certificate via CyberPanel Cloud API with bounded retry for fresh DNS propagation."""
+        last_data: dict[str, Any] = {}
+        for attempt in range(1, max_attempts + 1):
+            data = await self._cloud_post("issueSSL", {"virtualHost": domain_name})
+            if data.get("SSL") == 1 or data.get("status") == 1:
+                return data
+            last_data = data
+            if attempt < max_attempts:
+                delay = retry_delays[min(attempt - 1, len(retry_delays) - 1)]
+                await asyncio.sleep(delay)
+        raise CyberPanelAPIError(
+            f"CyberPanel issueSSL falló para {domain_name}: "
+            f"{last_data.get('error_message') or last_data.get('errorMessage') or last_data}"
+        )
 
     async def set_website_status(self, *, domain_name: str, suspend: bool) -> dict[str, Any]:
         state = "Suspend" if suspend else "Unsuspend"

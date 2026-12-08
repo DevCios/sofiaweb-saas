@@ -55,6 +55,11 @@ class PowerDnsClient:
                     f"PowerDNS PATCH falló con HTTP {resp.status_code}: {resp.text[:200]}",
                     status_code=resp.status_code,
                 )
+            # Trigger immediate AXFR NOTIFY to secondary DNS so new subdomains propagate before ACME/SSL.
+            try:
+                await client.put(f"{url}/notify", headers=self._headers())
+            except httpx.HTTPError:
+                pass
 
     async def get_zone(self) -> dict[str, Any]:
         url = f"/servers/{self.config.POWERDNS_SERVER_ID}/zones/{self.config.canonical_zone}"
