@@ -25,6 +25,7 @@ chown -R root:root "${RUNNER_DIR}"
 chmod 0755 "${RUNNER_DIR}"
 chmod 0755 "${RUNNER_DIR}/setup_shared_releases.sh"
 chmod 0755 "${RUNNER_DIR}/gonpe-static-publish"
+chmod 0755 "${RUNNER_DIR}/gonpe-wp-shared-layout"
 
 tmp_dir="$(mktemp -d)"
 trap 'rm -rf "${tmp_dir}"' EXIT

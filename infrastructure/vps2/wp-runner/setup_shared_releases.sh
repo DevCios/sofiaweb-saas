@@ -28,6 +28,7 @@ mkdir -p "${STATIC_STAGING_ROOT}"
 chown "${RUNNER_USER}:${RUNNER_USER}" "${STATIC_STAGING_ROOT}"
 chmod 0750 "${STATIC_STAGING_ROOT}"
 install -o root -g root -m 0755 "${RUNNER_DIR}/gonpe-static-publish" /usr/local/bin/gonpe-static-publish
+install -o root -g root -m 0755 "${RUNNER_DIR}/gonpe-wp-shared-layout" /usr/local/bin/gonpe-wp-shared-layout
 
 # Ensure new release directories inherit the release group.
 usermod -a -G "${RELEASE_USER}" "${RUNNER_USER}"
@@ -56,6 +57,7 @@ cat > "${SUDOERS_FILE}" <<EOF
 Defaults:${RUNNER_USER} !requiretty
 ${RUNNER_USER} ALL=(ALL) NOPASSWD: /usr/local/bin/wp *
 ${RUNNER_USER} ALL=(root) NOPASSWD: /usr/local/bin/gonpe-static-publish *
+${RUNNER_USER} ALL=(root) NOPASSWD: /usr/local/bin/gonpe-wp-shared-layout *
 EOF
 chmod 440 "${SUDOERS_FILE}"
 visudo -cf "${SUDOERS_FILE}"

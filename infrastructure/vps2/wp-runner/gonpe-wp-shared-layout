@@ -1,0 +1,45 @@
+#!/opt/gonpe-wp-runner/.venv/bin/python
+"""Narrow root helper for changing shared WordPress links in one tenant docroot."""
+
+import json
+import os
+from pathlib import Path
+import re
+import sys
+
+DOMAIN_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{1,61}[a-z0-9])?\.gon\.pe$")
+PLUGIN_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,63}$")
+RUNNER_DIR = "/opt/gonpe-wp-runner"
+
+
+def fail(message: str) -> None:
+    print(message, file=sys.stderr)
+    raise SystemExit(1)
+
+
+def main() -> None:
+    if os.geteuid() != 0 or len(sys.argv) < 3 or len(sys.argv) > 33:
+        fail("invalid invocation")
+    domain, channel = sys.argv[1].lower(), sys.argv[2]
+    plugins = sys.argv[3:]
+    if not DOMAIN_RE.fullmatch(domain) or channel not in {"canary", "stable"}:
+        fail("invalid tenant or release channel")
+    if any(not PLUGIN_RE.fullmatch(slug) for slug in plugins):
+        fail("invalid base plugin slug")
+
+    os.environ.setdefault("WP_SITES_BASE_DIR", "/home")
+    os.environ.setdefault("WP_RELEASES_BASE_DIR", "/opt/gonpe/wp-releases")
+    sys.path.insert(0, RUNNER_DIR)
+    from app import _link_tenant_shared_layout
+
+    result = _link_tenant_shared_layout(
+        domain_name=domain,
+        channel=channel,
+        base_plugins=plugins,
+        link_core=True,
+    )
+    print(json.dumps(result, separators=(",", ":")))
+
+
+if __name__ == "__main__":
+    main()

@@ -221,6 +221,42 @@ def _link_tenant_shared_layout(
     }
 
 
+def _link_tenant_shared_layout_as_root(
+    *,
+    domain_name: str,
+    channel: str,
+    base_plugins: list[str],
+) -> dict[str, Any]:
+    """Run the validated shared-layout operation through its narrow root helper."""
+    helper = "/usr/local/bin/gonpe-wp-shared-layout"
+    proc = subprocess.run(
+        ["sudo", "-n", "--", helper, domain_name, channel, *base_plugins],
+        shell=False,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    if proc.returncode != 0:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"No se pudo enlazar el layout compartido: {proc.stderr.strip()[:250]}",
+        )
+    try:
+        result = json.loads(proc.stdout)
+    except json.JSONDecodeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="El helper de layout compartido devolvió una respuesta inválida.",
+        ) from exc
+    if not isinstance(result, dict):
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="El helper de layout compartido devolvió una respuesta inválida.",
+        )
+    return result
+
+
 class WpInstallRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -700,7 +736,7 @@ def publish_static_site(payload: StaticPublishRequest) -> dict[str, Any]:
 def wp_install(payload: WpInstallRequest) -> dict[str, Any]:
     shared_meta: dict[str, Any] = {"linked_core": False, "linked_base_plugins": []}
     if payload.use_shared_core:
-        shared_meta = _link_tenant_shared_layout(
+        shared_meta = _link_tenant_shared_layout_as_root(
             domain_name=payload.domain_name,
             channel=payload.release_channel,
             base_plugins=payload.base_plugins,
@@ -904,7 +940,7 @@ def promote_plugin_release(payload: PluginPromoteRequest) -> dict[str, Any]:
 
 @app.post("/wp/tenants/sync", dependencies=[Depends(verify_bearer_token)])
 def sync_tenant_release(payload: TenantSyncRequest) -> dict[str, Any]:
-    layout = _link_tenant_shared_layout(
+    layout = _link_tenant_shared_layout_as_root(
         domain_name=payload.domain_name,
         channel=payload.channel,
         base_plugins=payload.base_plugins,
