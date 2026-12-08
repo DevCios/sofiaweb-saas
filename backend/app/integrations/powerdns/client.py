@@ -1,3 +1,4 @@
+import asyncio
 from typing import Any
 
 import httpx
@@ -131,3 +132,58 @@ class PowerDnsClient:
             if (canonical_fqdn(name), rtype.upper()) not in present
         ]
         return {"verified": len(missing) == 0, "missing": missing}
+
+    async def wait_for_public_a_record(
+        self,
+        *,
+        fqdn: str,
+        expected_ip: str,
+        timeout_seconds: float = 180.0,
+        poll_interval_seconds: float = 10.0,
+    ) -> bool:
+        """Waits until public DNS resolvers (Cloudflare + Google DoH) serve A <fqdn> -> expected_ip.
+
+        Prevents calling ACME/Let's Encrypt before external DNS (e.g. Linode NS) propagates,
+        which would otherwise poison ACME/local resolvers with a cached NXDOMAIN.
+        """
+        if self._transport is not None or not expected_ip or expected_ip in ("0.0.0.0", "127.0.0.1"):
+            return True
+
+        domain = fqdn.strip().lower().rstrip(".")
+        doh_endpoints = (
+            ("https://cloudflare-dns.com/dns-query", {"name": domain, "type": "A"}),
+            ("https://dns.google/resolve", {"name": domain, "type": "A"}),
+        )
+        deadline = asyncio.get_running_loop().time() + timeout_seconds
+
+        async with httpx.AsyncClient(timeout=8.0) as client:
+            while True:
+                resolved_all = True
+                for url, params in doh_endpoints:
+                    try:
+                        resp = await client.get(
+                            url,
+                            params=params,
+                            headers={"Accept": "application/dns-json"},
+                        )
+                        if resp.status_code != 200:
+                            resolved_all = False
+                            continue
+                        data = resp.json()
+                        answers = data.get("Answer") or []
+                        ips = {
+                            str(ans.get("data", "")).strip()
+                            for ans in answers
+                            if ans.get("type") == 1
+                        }
+                        if expected_ip not in ips:
+                            resolved_all = False
+                    except Exception:
+                        resolved_all = False
+
+                if resolved_all:
+                    return True
+                remaining = deadline - asyncio.get_running_loop().time()
+                if remaining <= 0:
+                    return False
+                await asyncio.sleep(min(poll_interval_seconds, remaining))

@@ -574,6 +574,12 @@ async def execute_provisioning_job(
 
         if step_name == "issue_ssl_certificate":
             hs = await get_hosting_service()
+            # Wait for public DNS (1.1.1.1 + 8.8.8.8) to serve A <fqdn> -> VPS2 IP before ACME
+            # so Let's Encrypt/ZeroSSL never hits or caches a premature NXDOMAIN.
+            await providers.powerdns.wait_for_public_a_record(
+                fqdn=fqdn,
+                expected_ip=providers.powerdns.config.VPS2_PUBLIC_IPV4,
+            )
             await providers.cyberpanel.issue_ssl(domain_name=fqdn)
             hs.ssl_status = "ACTIVE"
             hs.ssl_expires_at = utc_now() + timedelta(days=90)
