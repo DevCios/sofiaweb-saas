@@ -16,6 +16,8 @@ def _load_wp_runner_module():
         / "wp-runner"
         / "app.py"
     )
+    if not runner_path.is_file():
+        pytest.skip("infrastructure/vps2/wp-runner/app.py no está disponible en este contenedor.")
     spec = importlib.util.spec_from_file_location("gonpe_wp_runner_app", runner_path)
     assert spec and spec.loader
     module = importlib.util.module_from_spec(spec)

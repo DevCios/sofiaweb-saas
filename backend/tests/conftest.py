@@ -30,6 +30,15 @@ def enqueued_jobs(monkeypatch) -> list[str]:
     return published
 
 
+@pytest.fixture(autouse=True)
+def mock_turnstile(monkeypatch) -> None:
+    """Bypasses external Cloudflare Turnstile HTTP verification in automated tests."""
+    async def _ok(_token: str) -> None:
+        return None
+
+    monkeypatch.setattr("app.modules.auth.router.verify_turnstile_token", _ok)
+
+
 @pytest_asyncio.fixture
 async def db_session() -> AsyncGenerator[AsyncSession, None]:
     engine = create_async_engine("sqlite+aiosqlite:///:memory:", future=True)
@@ -91,6 +100,7 @@ async def register_customer(
             "password": password,
             "full_name": full_name,
             "business_name": "Mi Negocio SAC",
+            "turnstile_token": "test-turnstile-token",
         },
     )
     assert resp.status_code == 201, resp.text
