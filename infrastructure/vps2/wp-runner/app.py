@@ -14,6 +14,10 @@ import io
 import json
 import os
 from pathlib import Path, PurePosixPath
+try:
+    import pwd
+except ImportError:  # Windows test host
+    pwd = None  # type: ignore[assignment]
 import re
 import shutil
 import subprocess
@@ -618,6 +622,40 @@ class TenantUpgradeDbRequest(BaseModel):
         return v
 
 
+def resolve_tenant_linux_user(domain_name: str, requested_user: str) -> str:
+    """Resolves the real Linux system user owning /home/<domain>.
+
+    CyberPanel's `websiteOwner` panel account often differs from the actual Linux
+    system user created for the virtual host. Always prefer the real non-root
+    owner of /home/<domain> when available on POSIX hosts.
+    """
+    if pwd is None:
+        return requested_user
+
+    tenant_home = get_sites_root() / domain_name
+    try:
+        st = tenant_home.stat()
+        owner = pwd.getpwuid(st.st_uid).pw_name
+        if st.st_uid > 0 and owner != "root" and SYSUSER_REGEX.fullmatch(owner):
+            return owner
+    except (OSError, KeyError):
+        pass
+
+    try:
+        entry = pwd.getpwnam(requested_user)
+        if entry.pw_uid > 0:
+            return requested_user
+    except KeyError:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=(
+                f"No se encontró un usuario Linux válido para {domain_name} "
+                f"(solicitado: {requested_user}). Verifica que el sitio exista en CyberPanel."
+            ),
+        )
+    return requested_user
+
+
 def run_wp_cli(
     system_user: str,
     domain_name: str,
@@ -626,11 +664,12 @@ def run_wp_cli(
     timeout_seconds: float = 180.0,
 ) -> str:
     """Executes WP-CLI without a shell under the site's isolated Linux user."""
+    effective_user = resolve_tenant_linux_user(domain_name, system_user)
     docroot = str(get_sites_root() / domain_name / "public_html")
     cmd = [
         "sudo",
         "-u",
-        system_user,
+        effective_user,
         "--",
         "wp",
         f"--path={docroot}",
@@ -813,8 +852,9 @@ def publish_static_site(payload: StaticPublishRequest) -> dict[str, Any]:
     staged = get_static_staging_root() / f"{payload.order_id}.zip"
     # A root-owned, narrowly-scoped helper extracts into the CyberPanel site's own user context.
     helper = Path(os.environ.get("STATIC_SITE_PUBLISH_HELPER", "/usr/local/bin/gonpe-static-publish"))
+    effective_user = resolve_tenant_linux_user(payload.domain_name, payload.system_user)
     proc = subprocess.run(
-        ["sudo", "--", str(helper), payload.order_id, payload.domain_name, payload.system_user],
+        ["sudo", "--", str(helper), payload.order_id, payload.domain_name, effective_user],
         shell=False,
         capture_output=True,
         text=True,
@@ -837,9 +877,13 @@ def wp_install(payload: WpInstallRequest) -> dict[str, Any]:
             base_plugins=payload.base_plugins,
         )
 
+    effective_user = shared_meta.get("linux_user") or resolve_tenant_linux_user(
+        payload.domain_name, payload.system_user
+    )
+
     if not shared_meta["linked_core"]:
         run_wp_cli(
-            payload.system_user,
+            effective_user,
             payload.domain_name,
             ["core", "download", f"--locale={payload.locale}", "--skip-content", "--force"],
         )
@@ -853,9 +897,9 @@ def wp_install(payload: WpInstallRequest) -> dict[str, Any]:
     # Probe existing wp-config.php strictly via WP-CLI running as the tenant's isolated Linux user.
     config_matches = False
     try:
-        current_db_name = run_wp_cli(payload.system_user, payload.domain_name, ["config", "get", "DB_NAME"])
-        current_db_user = run_wp_cli(payload.system_user, payload.domain_name, ["config", "get", "DB_USER"])
-        current_db_host = run_wp_cli(payload.system_user, payload.domain_name, ["config", "get", "DB_HOST"])
+        current_db_name = run_wp_cli(effective_user, payload.domain_name, ["config", "get", "DB_NAME"])
+        current_db_user = run_wp_cli(effective_user, payload.domain_name, ["config", "get", "DB_USER"])
+        current_db_host = run_wp_cli(effective_user, payload.domain_name, ["config", "get", "DB_HOST"])
         config_matches = (
             current_db_name == payload.db_name
             and current_db_user == payload.db_user
@@ -866,7 +910,7 @@ def wp_install(payload: WpInstallRequest) -> dict[str, Any]:
 
     if not config_matches:
         run_wp_cli(
-            payload.system_user,
+            effective_user,
             payload.domain_name,
             [
                 "config",
@@ -881,12 +925,12 @@ def wp_install(payload: WpInstallRequest) -> dict[str, Any]:
         )
 
     # Fail here with the precise DB error before attempting the installer.
-    run_wp_cli(payload.system_user, payload.domain_name, ["db", "check"])
+    run_wp_cli(effective_user, payload.domain_name, ["db", "check"])
 
     is_installed = True
     try:
         run_wp_cli(
-            payload.system_user,
+            effective_user,
             payload.domain_name,
             ["core", "is-installed"],
             timeout_seconds=60.0,
@@ -896,7 +940,7 @@ def wp_install(payload: WpInstallRequest) -> dict[str, Any]:
 
     if not is_installed:
         run_wp_cli(
-            payload.system_user,
+            effective_user,
             payload.domain_name,
             [
                 "core",
@@ -912,7 +956,7 @@ def wp_install(payload: WpInstallRequest) -> dict[str, Any]:
         )
     for slug in shared_meta["linked_base_plugins"]:
         run_wp_cli(
-            payload.system_user,
+            effective_user,
             payload.domain_name,
             ["plugin", "activate", slug],
         )
@@ -920,6 +964,7 @@ def wp_install(payload: WpInstallRequest) -> dict[str, Any]:
     return {
         "ok": True,
         "domain": payload.domain_name,
+        "linux_user": effective_user,
         "shared_core": shared_meta["linked_core"],
         "release_channel": payload.release_channel,
         "linked_base_plugins": shared_meta["linked_base_plugins"],

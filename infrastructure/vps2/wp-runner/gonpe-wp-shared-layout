@@ -5,6 +5,7 @@ import json
 import fcntl
 import os
 from pathlib import Path
+import pwd
 import re
 import subprocess
 import sys
@@ -119,6 +120,11 @@ def main() -> None:
             link_core=True,
             tenant_releases_root=tenant_releases_root,
         )
+        tenant_stat = (Path("/home") / domain).stat()
+        linux_user = pwd.getpwuid(tenant_stat.st_uid).pw_name
+        if tenant_stat.st_uid == 0 or linux_user == "root":
+            fail(f"tenant home is owned by root: /home/{domain}")
+        result["linux_user"] = linux_user
     print(json.dumps(result, separators=(",", ":")))
 
 
