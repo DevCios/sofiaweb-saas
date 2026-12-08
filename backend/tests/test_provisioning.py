@@ -45,6 +45,7 @@ class FakeVps2Infra:
                 CYBERPANEL_API_URL="https://cp.test:8090",
                 CYBERPANEL_ADMIN_USER="admin",
                 CYBERPANEL_ADMIN_PASS="cp_mock_pass",
+                CYBERPANEL_API_TOKEN="cp_mock_token",
             ),
             transport=httpx.MockTransport(self._cp_handler),
         )
@@ -83,6 +84,16 @@ class FakeVps2Infra:
         self.cyberpanel_calls.append(request.url.path)
         if request.url.path == "/api/createWebsite":
             return httpx.Response(200, json={"createWebSiteStatus": 1})
+        if request.url.path == "/cloudAPI/":
+            body = json.loads(request.content.decode("utf-8"))
+            controller = body.get("controller")
+            if controller == "submitDBCreation":
+                return httpx.Response(200, json={"createDBStatus": 1})
+            if controller == "issueSSL":
+                return httpx.Response(200, json={"SSL": 1, "status": 1})
+            if controller == "changePHP":
+                return httpx.Response(200, json={"changePHP": 1, "status": 1})
+            return httpx.Response(200, json={"status": 1})
         if request.url.path == "/dataBases/submitDBCreation":
             return httpx.Response(200, json={"createDBStatus": 1})
         if request.url.path == "/api/issueSSL":

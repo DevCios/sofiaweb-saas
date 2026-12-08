@@ -79,6 +79,7 @@ class CyberPanelClient:
         owner_password: str,
         package_name: str | None = None,
     ) -> dict[str, Any]:
+        php_version = self.config.CYBERPANEL_PHP_VERSION
         data = await self._post(
             "/api/createWebsite",
             {
@@ -89,7 +90,8 @@ class CyberPanelClient:
                 "ownerPassword": owner_password,
                 "websitesLimit": 1,
                 "acl": "user",
-                "php": self.config.CYBERPANEL_PHP_VERSION,
+                "php": php_version,
+                "phpSelection": php_version,
             },
         )
         # Idempotent handling if site already exists
@@ -121,6 +123,23 @@ class CyberPanelClient:
         if data.get("createDBStatus") != 1 and "already exists" not in err_msg:
             raise CyberPanelAPIError(
                 f"CyberPanel create_database falló para {domain_name}: {data.get('error_message')}"
+            )
+        return data
+
+    async def set_php_version(
+        self,
+        *,
+        domain_name: str,
+        php_version: str | None = None,
+    ) -> dict[str, Any]:
+        target_php = php_version or self.config.CYBERPANEL_PHP_VERSION
+        data = await self._cloud_post(
+            "changePHP",
+            {"childDomain": domain_name, "phpSelection": target_php},
+        )
+        if data.get("changePHP") != 1 and data.get("status") != 1:
+            raise CyberPanelAPIError(
+                f"CyberPanel changePHP ({target_php}) falló para {domain_name}: {data.get('error_message')}"
             )
         return data
 

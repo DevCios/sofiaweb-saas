@@ -336,6 +336,8 @@ async def execute_provisioning_job(
                 owner_password=secrets.token_urlsafe(18),
                 package_name=hs.cyberpanel_package,
             )
+            if hs.site_mode != "STATIC":
+                await providers.cyberpanel.set_php_version(domain_name=fqdn)
             return {"cyberpanel_user": hs.cyberpanel_user, "domain": fqdn}
 
         if step_name == "create_mariadb_database":
@@ -603,6 +605,9 @@ async def execute_provisioning_job(
 
         if step_name == "verify_web_access":
             hs = await get_hosting_service()
+            if hs.site_mode != "STATIC":
+                # Ensure the OpenLiteSpeed vhost uses the configured PHP version (not CyberPanel's legacy PHP 7.4 default).
+                await providers.cyberpanel.set_php_version(domain_name=fqdn)
             return await providers.wordpress.verify_web_access(
                 domain_name=fqdn,
                 system_user=hs.cyberpanel_user or "gonpeuser",
