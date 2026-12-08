@@ -41,8 +41,16 @@ class WordPressClient:
         ) as client:
             resp = await client.post(path, headers=self._headers(), json=payload)
             if resp.status_code not in (200, 201):
+                try:
+                    error_body = resp.json()
+                except ValueError:
+                    error_body = None
+                detail = error_body.get("detail") if isinstance(error_body, dict) else None
+                if not isinstance(detail, str) or not detail.strip():
+                    detail = resp.text
+                detail = " ".join(detail.split())[:300] or "sin detalle"
                 raise WordPressProvisionError(
-                    f"WP-CLI runner falló en {path}: HTTP {resp.status_code}"
+                    f"WP-CLI runner falló en {path}: HTTP {resp.status_code}: {detail}"
                 )
             return resp.json()
 
