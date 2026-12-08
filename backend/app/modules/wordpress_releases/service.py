@@ -258,7 +258,7 @@ async def execute_rollout(
                     activate_plugins=[slug] if (activate_on_tenants or target.is_mandatory) else [],
                     run_db_upgrade=False,
                 )
-            await wp_client.verify_web_access(domain_name=fqdn)
+            await wp_client.verify_web_access(domain_name=fqdn, system_user=sys_user)
             succeeded += 1
             tenant_results.append({"fqdn": fqdn, "ok": True})
         except Exception as exc:

@@ -115,6 +115,52 @@ def _atomic_symlink(target: Path, link_path: Path) -> None:
     os.replace(str(tmp_link), str(link_path))
 
 
+def _hardlink_or_copy(source: str, destination: str) -> str:
+    """Materialize a regular tenant path while sharing immutable file inodes when possible."""
+    try:
+        os.link(source, destination, follow_symlinks=True)
+    except OSError:
+        shutil.copy2(source, destination, follow_symlinks=True)
+    return destination
+
+
+def _replace_with_tenant_core_entry(source: Path, destination: Path) -> None:
+    """Expose a shared core entry at a real tenant path (PHP resolves symlinks in __FILE__)."""
+    temp_parent = Path(tempfile.mkdtemp(prefix=".gonpe-core-", dir=str(destination.parent)))
+    staged = temp_parent / destination.name
+    backup = temp_parent / "previous"
+    moved_old = False
+    try:
+        if source.is_dir():
+            shutil.copytree(source, staged, copy_function=_hardlink_or_copy)
+        else:
+            _hardlink_or_copy(str(source), str(staged))
+
+        if destination.is_symlink() or destination.is_file():
+            os.replace(destination, backup)
+            moved_old = True
+        elif destination.is_dir():
+            os.replace(destination, backup)
+            moved_old = True
+
+        try:
+            os.replace(staged, destination)
+        except Exception:
+            if moved_old:
+                os.replace(backup, destination)
+                moved_old = False
+            raise
+
+        if moved_old:
+            if backup.is_symlink() or backup.is_file():
+                backup.unlink()
+            elif backup.is_dir():
+                shutil.rmtree(backup)
+    finally:
+        if temp_parent.exists():
+            shutil.rmtree(temp_parent)
+
+
 def _update_managed_plugins_manifest(slug: str, channel: str, version: str) -> None:
     root = get_releases_root()
     root.mkdir(parents=True, exist_ok=True)
@@ -149,7 +195,7 @@ def _link_tenant_shared_layout(
     link_core: bool = True,
     tenant_releases_root: Path | None = None,
 ) -> dict[str, Any]:
-    """Links a tenant docroot to the read-only shared core, mu-plugins, and base plugins.
+    """Materializes the shared core at tenant paths and links read-only shared plugins.
 
     Preserves tenant-owned `wp-config.php`, `wp-content/uploads`, and any customer-installed
     plugins inside `wp-content/plugins/`.
@@ -166,30 +212,7 @@ def _link_tenant_shared_layout(
             if entry.name in SHARED_CORE_SKIP_ENTRIES:
                 continue
             dest = docroot / entry.name
-            link_target = link_releases / "core" / "channels" / channel / entry.name
-            if dest.is_dir() and not dest.is_symlink():
-                # Older per-tenant WordPress installs have real wp-admin and
-                # wp-includes directories. Move these core-owned directories
-                # aside so the shared release can take their paths, then remove
-                # the old copies only after the symlink has been installed.
-                backup_dir = Path(tempfile.mkdtemp(prefix=".gonpe-core-", dir=str(docroot)))
-                backup_dir.rmdir()
-                os.replace(dest, backup_dir)
-                try:
-                    _atomic_symlink(link_target, dest)
-                except Exception:
-                    if dest.is_symlink() or dest.is_file():
-                        dest.unlink()
-                    elif dest.is_dir():
-                        shutil.rmtree(dest)
-                    os.replace(backup_dir, dest)
-                    raise
-                else:
-                    shutil.rmtree(backup_dir)
-            elif dest.is_symlink() or dest.is_file():
-                _atomic_symlink(link_target, dest)
-            elif not dest.exists():
-                _atomic_symlink(link_target, dest)
+            _replace_with_tenant_core_entry(entry, dest)
         linked_core = True
 
     wp_content = docroot / "wp-content"
@@ -384,6 +407,7 @@ class WpVerifyRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     domain_name: str
+    system_user: str
     expected_https: bool = True
 
     @field_validator("domain_name")
@@ -393,6 +417,13 @@ class WpVerifyRequest(BaseModel):
         if not DOMAIN_REGEX.match(val):
             raise ValueError("Dominio inválido.")
         return val
+
+    @field_validator("system_user")
+    @classmethod
+    def check_system_user(cls, v: str) -> str:
+        if not SYSUSER_REGEX.fullmatch(v):
+            raise ValueError("Usuario Linux inválido.")
+        return v
 
 
 class CoreStageRequest(BaseModel):
@@ -845,16 +876,38 @@ def wp_configure(payload: WpConfigureRequest) -> dict[str, Any]:
 
 @app.post("/wp/verify", dependencies=[Depends(verify_bearer_token)])
 async def wp_verify(payload: WpVerifyRequest) -> dict[str, Any]:
+    try:
+        run_wp_cli(payload.system_user, payload.domain_name, ["db", "check"])
+    except HTTPException as exc:
+        detail = exc.detail if isinstance(exc.detail, str) else "No se pudo verificar MariaDB con WP-CLI."
+        return {"ok": False, "http_status": 0, "detail": detail[:200]}
+
     scheme = "https" if payload.expected_https else "http"
     url = f"{scheme}://{payload.domain_name}/"
     try:
         async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as client:
             resp = await client.get(url)
-            ok = resp.status_code == 200
+            body_lower = resp.text[:200_000].lower()
+            setup_config = resp.url.path.rstrip("/").endswith("/wp-admin/setup-config.php")
+            database_error = any(
+                marker in body_lower
+                for marker in (
+                    "error al establecer una conexión con la base de datos",
+                    "error establishing a database connection",
+                    "error establishing a database connection.",
+                )
+            )
+            ok = resp.status_code == 200 and not setup_config and not database_error
+            if setup_config:
+                detail = "WordPress redirigió a setup-config.php; no detectó el wp-config.php del tenant."
+            elif database_error:
+                detail = "WordPress mostró el error de conexión con la base de datos."
+            else:
+                detail = "OK" if ok else f"HTTP {resp.status_code}"
             return {
                 "ok": ok,
                 "http_status": resp.status_code,
-                "detail": "OK" if ok else f"HTTP {resp.status_code}",
+                "detail": detail,
             }
     except Exception as exc:
         return {"ok": False, "http_status": 0, "detail": str(exc)[:200]}

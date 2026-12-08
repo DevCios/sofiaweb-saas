@@ -138,10 +138,10 @@ class WordPressClient:
         }
         return await self._post("/wp/configure", payload)
 
-    async def verify_web_access(self, *, domain_name: str) -> dict[str, Any]:
+    async def verify_web_access(self, *, domain_name: str, system_user: str) -> dict[str, Any]:
         data = await self._post(
             "/wp/verify",
-            {"domain_name": domain_name, "expected_https": True},
+            {"domain_name": domain_name, "system_user": system_user, "expected_https": True},
             timeout=20.0,
         )
         if not data.get("ok"):

@@ -50,7 +50,7 @@ Adoptar una **arquitectura híbrida de código compartido en solo-lectura con da
 
 ### 2.2 Estructura híbrida por tenant (`/home/<subdominio>/public_html`, usuario Linux aislado)
 
-- **Core compartido (read-only):** `wp-admin`, `wp-includes` y archivos raíz `*.php` enlazados por symlink hacia `.gonpe-shared-releases/core/channels/<canal>/`, un bind mount de solo lectura dentro de `/home/<tenant>/`.
+- **Core compartido (read-only):** los archivos de `wp-admin`, `wp-includes` y raíz se materializan dentro de cada tenant como hard links a los archivos inmutables de `.gonpe-shared-releases/core/channels/<canal>/` (con copia automática si el filesystem no admite hard links). Así PHP conserva las rutas del tenant en `__FILE__`/`__DIR__`, mientras el contenido del core comparte inodos.
 - **Datos propios (aislados):** `wp-config.php`, base de datos MariaDB exclusiva y `wp-content/uploads/` pertenecen únicamente al usuario Linux del tenant.
 - **`wp-content/mu-plugins` (read-only):** enlazado a `.gonpe-shared-releases/mu-plugins/channels/<canal>/`. Incluye `gonpe-guard.php`.
 - **`wp-content/plugins/` (híbrido y escribible por el tenant):**

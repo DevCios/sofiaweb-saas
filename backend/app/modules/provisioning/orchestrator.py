@@ -591,7 +591,11 @@ async def execute_provisioning_job(
             return check
 
         if step_name == "verify_web_access":
-            return await providers.wordpress.verify_web_access(domain_name=fqdn)
+            hs = await get_hosting_service()
+            return await providers.wordpress.verify_web_access(
+                domain_name=fqdn,
+                system_user=hs.cyberpanel_user or "gonpeuser",
+            )
 
         if step_name == "verify_email_service":
             _es, ed = await get_email_service_and_domain()
