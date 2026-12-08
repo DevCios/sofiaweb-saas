@@ -1,9 +1,10 @@
 "use client";
 
 import Link from "next/link";
+import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import { Globe, UserPlus } from "lucide-react";
+import { UserPlus } from "lucide-react";
 
 import { api, getCheckoutDraft, saveSession } from "@/lib/api";
 
@@ -131,11 +132,15 @@ export default function RegisterPage() {
   return (
     <div className="min-h-screen flex flex-col justify-center bg-slate-50 px-4 py-12">
       <div className="mx-auto w-full max-w-md rounded-2xl border border-slate-200 bg-white p-8 shadow-sm">
-        <Link href="/" className="mb-6 flex items-center justify-center gap-2">
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-600 text-white">
-            <Globe className="h-5 w-5" />
-          </div>
-          <span className="text-xl font-bold text-slate-900">GON.PE</span>
+        <Link href="/" className="mb-6 flex justify-center" aria-label="GON.PE, inicio">
+          <Image
+            src="/gonpe-logo.png"
+            alt="GON.PE — Dominio y hosting"
+            width={2180}
+            height={730}
+            priority
+            className="h-16 w-auto object-contain"
+          />
         </Link>
 
         <h1 className="text-center text-xl font-bold text-slate-900">Crea tu cuenta GON.PE</h1>

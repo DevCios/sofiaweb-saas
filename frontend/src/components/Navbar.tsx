@@ -1,9 +1,10 @@
 "use client";
 
 import Link from "next/link";
+import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { Globe, LogOut, ShieldCheck, User as UserIcon } from "lucide-react";
+import { LogOut, ShieldCheck, User as UserIcon } from "lucide-react";
 
 import { clearSession, getStoredUser } from "@/lib/api";
 import type { UserOut } from "@/types/api";
@@ -28,16 +29,15 @@ export function Navbar() {
   return (
     <header className="sticky top-0 z-40 border-b border-slate-200/80 bg-white/90 backdrop-blur">
       <div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-3.5 sm:px-6 lg:px-8">
-        <Link href="/" className="flex items-center gap-2.5">
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-600 text-white shadow-sm">
-            <Globe className="h-5 w-5" />
-          </div>
-          <div className="flex flex-col leading-tight">
-            <span className="text-lg font-bold tracking-tight text-slate-900">GON.PE</span>
-            <span className="text-[11px] font-medium text-slate-500">
-              Hosting &amp; Correo SaaS
-            </span>
-          </div>
+        <Link href="/" className="shrink-0" aria-label="GON.PE, inicio">
+          <Image
+            src="/gonpe-logo.png"
+            alt="GON.PE — Dominio y hosting"
+            width={2180}
+            height={730}
+            priority
+            className="h-12 w-auto object-contain"
+          />
         </Link>
 
         <nav className="hidden items-center gap-6 text-sm font-medium text-slate-600 md:flex">
