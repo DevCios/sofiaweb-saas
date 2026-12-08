@@ -495,3 +495,15 @@ export interface WpTenantItem {
   wp_shared_core: boolean;
   wp_theme: string | null;
 }
+
+export interface PlatformBranding {
+  brand_name: string;
+  tagline: string;
+  primary_color: string;
+  accent_color: string;
+  support_email: string | null;
+  support_url: string | null;
+  footer_text: string;
+  logo_url: string;
+  updated_at: string;
+}

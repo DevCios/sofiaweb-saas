@@ -17,10 +17,12 @@ import {
 } from "lucide-react";
 
 import { Navbar } from "@/components/Navbar";
+import { useBranding } from "@/components/BrandingProvider";
 import { api, getStoredUser, saveCheckoutDraft } from "@/lib/api";
 import type { Plan, SubdomainCheckResponse, SubdomainReservation } from "@/types/api";
 
 export default function HomePage() {
+  const { branding } = useBranding();
   const router = useRouter();
   const [plans, setPlans] = useState<Plan[]>([]);
   const [loadingPlans, setLoadingPlans] = useState(true);
@@ -414,8 +416,9 @@ export default function HomePage() {
       )}
 
       <footer className="mt-auto border-t border-slate-200 bg-slate-50 py-8 text-center text-xs text-slate-500">
-        © {new Date().getFullYear()} GON.PE — Plataforma SaaS de subdominios propios, hosting
-        WordPress o tu propio sitio estático, y correo empresarial.
+        <p>© {new Date().getFullYear()} {branding.brand_name} — {branding.footer_text}</p>
+        {branding.support_email && <a className="mt-2 inline-block hover:text-indigo-600" href={`mailto:${branding.support_email}`}>{branding.support_email}</a>}
+        {branding.support_url && <a className="ml-3 inline-block hover:text-indigo-600" href={branding.support_url} target="_blank" rel="noreferrer">Centro de soporte</a>}
       </footer>
     </div>
   );

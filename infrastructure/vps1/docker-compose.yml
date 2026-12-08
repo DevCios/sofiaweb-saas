@@ -40,6 +40,10 @@ services:
     restart: unless-stopped
     env_file:
       - .env
+    environment:
+      BRANDING_STORAGE_PATH: /app/var/branding
+    volumes:
+      - branding_data:/app/var/branding
     depends_on:
       postgres:
         condition: service_healthy
@@ -129,3 +133,4 @@ volumes:
   postgres_data:
   redis_data:
   certbot_webroot:
+  branding_data:

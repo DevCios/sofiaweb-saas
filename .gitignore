@@ -8,6 +8,7 @@ venv/
 .pytest_cache/
 .coverage
 htmlcov/
+backend/var/
 *.db
 *.sqlite3
 

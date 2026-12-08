@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { BrandingProvider } from "@/components/BrandingProvider";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -15,7 +16,7 @@ export default function RootLayout({
   return (
     <html lang="es">
       <body className="min-h-screen antialiased bg-slate-50 text-slate-900">
-        {children}
+        <BrandingProvider>{children}</BrandingProvider>
       </body>
     </html>
   );

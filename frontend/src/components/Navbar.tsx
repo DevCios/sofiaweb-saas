@@ -6,10 +6,12 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { LogOut, ShieldCheck, User as UserIcon } from "lucide-react";
 
+import { useBranding } from "@/components/BrandingProvider";
 import { clearSession, getStoredUser } from "@/lib/api";
 import type { UserOut } from "@/types/api";
 
 export function Navbar() {
+  const { branding } = useBranding();
   const router = useRouter();
   const [user, setUser] = useState<UserOut | null>(null);
 
@@ -31,11 +33,12 @@ export function Navbar() {
       <div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-3.5 sm:px-6 lg:px-8">
         <Link href="/" className="shrink-0" aria-label="GON.PE, inicio">
           <Image
-            src="/gonpe-logo.png"
-            alt="GON.PE — Dominio y hosting"
+            src={branding.logo_url}
+            alt={`${branding.brand_name} — ${branding.tagline}`}
             width={2180}
             height={730}
             priority
+            unoptimized
             className="h-12 w-auto object-contain"
           />
         </Link>

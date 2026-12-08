@@ -11,6 +11,7 @@ import {
   FileText,
   LayoutDashboard,
   Package,
+  Palette,
   Play,
   Receipt,
   RefreshCw,
@@ -24,6 +25,8 @@ import {
 } from "lucide-react";
 
 import { Navbar } from "@/components/Navbar";
+import { useBranding } from "@/components/BrandingProvider";
+import { BrandingSettings } from "@/components/admin/BrandingSettings";
 import { api, getStoredUser } from "@/lib/api";
 import type {
   AdminCustomer,
@@ -52,9 +55,11 @@ type AdminTab =
   | "wordpress"
   | "infra"
   | "backups"
-  | "auditoria";
+  | "auditoria"
+  | "marca";
 
 export default function AdminPanelPage() {
+  const { branding } = useBranding();
   const router = useRouter();
   const [tab, setTab] = useState<AdminTab>("resumen");
   const [dashboard, setDashboard] = useState<AdminDashboard | null>(null);
@@ -378,7 +383,7 @@ export default function AdminPanelPage() {
         <aside className="w-full shrink-0 lg:w-64">
           <div className="rounded-2xl border border-slate-200 bg-white p-3 shadow-sm space-y-1">
             <p className="px-3 py-2 text-xs font-bold uppercase tracking-wider text-indigo-600">
-              Administración GON.PE
+              Administración {branding.brand_name}
             </p>
             {[
               { key: "resumen" as const, label: "Resumen & KPIs", icon: LayoutDashboard },
@@ -391,6 +396,7 @@ export default function AdminPanelPage() {
               { key: "infra" as const, label: "Servidores VPS 1 / 2", icon: Server },
               { key: "backups" as const, label: "Backups cifrados", icon: Database },
               { key: "auditoria" as const, label: "Auditoría y logs", icon: FileText },
+              { key: "marca" as const, label: "Marca y apariencia", icon: Palette },
             ].map((item) => {
               const Icon = item.icon;
               return (
@@ -1268,6 +1274,8 @@ export default function AdminPanelPage() {
               </div>
             </div>
           )}
+
+          {tab === "marca" && <BrandingSettings canEdit={canManageCustomerStatus} />}
         </main>
       </div>
     </div>

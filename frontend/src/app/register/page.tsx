@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { UserPlus } from "lucide-react";
 
+import { useBranding } from "@/components/BrandingProvider";
 import { api, getCheckoutDraft, saveSession } from "@/lib/api";
 
 type TurnstileOptions = {
@@ -27,6 +28,7 @@ declare global {
 }
 
 export default function RegisterPage() {
+  const { branding } = useBranding();
   const router = useRouter();
   const turnstileSiteKey = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY || "";
   const turnstileContainer = useRef<HTMLDivElement>(null);
@@ -134,11 +136,12 @@ export default function RegisterPage() {
       <div className="mx-auto w-full max-w-md rounded-2xl border border-slate-200 bg-white p-8 shadow-sm">
         <Link href="/" className="mb-6 flex justify-center" aria-label="GON.PE, inicio">
           <Image
-            src="/gonpe-logo.png"
-            alt="GON.PE — Dominio y hosting"
+            src={branding.logo_url}
+            alt={`${branding.brand_name} — ${branding.tagline}`}
             width={2180}
             height={730}
             priority
+            unoptimized
             className="h-16 w-auto object-contain"
           />
         </Link>

@@ -1,5 +1,6 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from app.modules.branding.router import router as branding_router
 
 from app.core.config import settings
 from app.core.rate_limit import SecurityAndRateLimitMiddleware
@@ -44,6 +45,7 @@ def create_app() -> FastAPI:
 
     prefix = settings.API_V1_PREFIX
     app.include_router(auth_router, prefix=prefix)
+    app.include_router(branding_router, prefix=prefix)
     app.include_router(customers_router, prefix=prefix)
     app.include_router(plans_router, prefix=prefix)
     app.include_router(subdomains_router, prefix=prefix)

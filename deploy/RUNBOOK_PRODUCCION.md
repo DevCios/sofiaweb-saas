@@ -110,6 +110,39 @@ El AXFR de esta etapa restringe por IP pública de VPS 1 y viaja entre los dos V
 
 ## 4. Despliegue de VPS 1 (Control Plane)
 
+Para despliegues posteriores al primer checkout, usar `infrastructure/vps1/deploy_from_git.sh` desde VPS 1. El checkout debe ser limpio y autenticarse con una Deploy Key de GitHub con permisos de solo lectura. El `.env` de producción permanece fuera del control de versiones; el nombre del proyecto Compose se fija en `vps1` para conservar contenedores y volúmenes.
+
+Bootstrap único en VPS 1:
+
+```bash
+sudo apt-get update && sudo apt-get install -y git
+mkdir -p ~/.ssh && chmod 700 ~/.ssh
+ssh-keygen -t ed25519 -N '' -f ~/.ssh/gonpe_github_deploy -C gonpe-vps1-readonly
+cat ~/.ssh/gonpe_github_deploy.pub
+```
+
+Agrega la clave pública en GitHub → `DevCios/sofiaweb-saas` → **Settings → Deploy keys → Add deploy key**, sin habilitar escritura. Luego configura SSH y clona:
+
+```bash
+cat >> ~/.ssh/config <<'EOF'
+Host github-gonpe
+  HostName github.com
+  User git
+  IdentityFile ~/.ssh/gonpe_github_deploy
+  IdentitiesOnly yes
+EOF
+chmod 600 ~/.ssh/config
+git clone git@github-gonpe:DevCios/sofiaweb-saas.git /home/deployer/gonpe-git
+cp /home/deployer/gonpe-production/infrastructure/vps1/.env /home/deployer/gonpe-git/infrastructure/vps1/.env
+chmod 600 /home/deployer/gonpe-git/infrastructure/vps1/.env
+```
+
+Después de que el dueño publique un commit en `main`, desplegar en VPS 1 con:
+
+```bash
+bash /home/deployer/gonpe-git/infrastructure/vps1/deploy_from_git.sh
+```
+
 1. Copiar `infrastructure/vps1/.env.example` -> `infrastructure/vps1/.env` y definir secretos fuertes (`POSTGRES_PASSWORD`, `REDIS_PASSWORD`, `JWT_SECRET_KEY`, `WIZARD_ENCRYPTION_KEY`, credenciales de VPS 2 sobre `10.50.0.2`, `LINODE_API_TOKEN`, `PAY_SOFIA_API_TOKEN`, `PAY_SOFIA_WEBHOOK_SECRET`). Para la zona delegada a Linode, mantener `DNS_PROVIDER=linode`; el token debe tener permisos DNS de lectura/escritura únicamente y cubrir la zona `gon.pe` (ID `3803922`). El token no debe pegarse en chats ni guardarse en el repositorio.
    - Define `CORS_ORIGINS` con `https://gon.pe` y `https://www.gon.pe` para admitir ambos orígenes durante la redirección canónica.
    - La zona pública debe conservar `A gon.pe` y `A www` hacia VPS 1 (`172.234.207.92`), `A mail` hacia VPS 2 (`172.233.217.253`) y `MX gon.pe` con prioridad 10 a `mail.gon.pe`. El aprovisionador crea para cada cliente `A <cliente>` hacia VPS 2 y los registros MX/SPF/DMARC/DKIM bajo `<cliente>.gon.pe`.
@@ -123,6 +156,7 @@ El AXFR de esta etapa restringe por IP pública de VPS 1 y viaja entre los dos V
    docker exec -e SEED_ADMIN_EMAIL=admin@gon.pe -e SEED_ADMIN_PASSWORD='<CLAVE_FUERTE>' gonpe_backend python -m app.db.seed
    docker exec gonpe_backend pytest -v
    ```
+   La migración de marca crea los ajustes globales de esta instalación. El logo subido desde **Admin → Marca y apariencia** se conserva en el volumen Docker `branding_data`; no se debe eliminar al actualizar el stack y debe incluirse en los respaldos cifrados del VPS.
 4. Verificar que PostgreSQL (`5432`) y Redis (`6379`) **no tienen puertos publicados** (`ss -tulnp`).
 5. Ingresar al Panel Administrativo (`https://gon.pe/admin` → **WordPress & Plugins**) y ejecutar el primer **Preparar + Promover** de WordPress Core y los plugins base en `stable` antes de aprovisionar clientes.
 6. En el asistente de cada pedido, el primer buzón propuesto es `info@<cliente>.gon.pe`; el usuario puede editarlo o añadir buzones dentro del límite del plan. Mailu y sus registros DNS se crean durante el aprovisionamiento posterior a la confirmación del pago.

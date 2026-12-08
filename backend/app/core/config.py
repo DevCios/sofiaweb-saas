@@ -17,6 +17,7 @@ class Settings(BaseSettings):
     BASE_DOMAIN: str = "gon.pe"
     API_V1_PREFIX: str = "/api/v1"
     CORS_ORIGINS: str = "http://localhost:3000,http://127.0.0.1:3000"
+    BRANDING_STORAGE_PATH: str = "./var/branding"
 
     # Production uses PostgreSQL (postgresql+asyncpg://...).
     # Local dev defaults to async SQLite so Phase 1 can run without Docker if needed.

@@ -14,6 +14,7 @@ import type {
   Payment,
   Plan,
   PlanFeature,
+  PlatformBranding,
   ProvisioningJob,
   ServerItem,
   SubdomainCheckResponse,
@@ -132,6 +133,7 @@ async function apiRequest<T>(
 }
 
 export const api = {
+  getPublicBranding: () => apiRequest<PlatformBranding>("/branding"),
   // Public
   listPlans: () => apiRequest<Plan[]>("/plans"),
   checkSubdomain: (subdomain: string) =>
@@ -289,6 +291,20 @@ export const api = {
       true
     ),
   adminCustomers: () => apiRequest<AdminCustomer[]>("/admin/customers", {}, true),
+  adminGetBranding: () => apiRequest<PlatformBranding>("/admin/branding", {}, true),
+  adminUpdateBranding: (payload: Omit<PlatformBranding, "logo_url" | "updated_at">) =>
+    apiRequest<PlatformBranding>(
+      "/admin/branding",
+      { method: "PUT", body: JSON.stringify(payload) },
+      true
+    ),
+  adminUploadBrandingLogo: (file: File) => {
+    const form = new FormData();
+    form.append("file", file);
+    return apiRequest<PlatformBranding>("/admin/branding/logo", { method: "POST", body: form }, true);
+  },
+  adminResetBrandingLogo: () =>
+    apiRequest<PlatformBranding>("/admin/branding/logo", { method: "DELETE" }, true),
   adminUpdateCustomerStatus: (customerId: string, status: CustomerStatus) =>
     apiRequest<CustomerSummary>(
       `/admin/customers/${customerId}/status`,

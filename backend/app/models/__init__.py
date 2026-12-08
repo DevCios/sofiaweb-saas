@@ -1,4 +1,5 @@
 from app.models.operations import AuditLog, Backup, ProvisioningJob, ProvisioningJobStep
+from app.models.branding import PlatformBranding
 from app.models.order import (
     Order,
     OrderItem,
@@ -48,6 +49,7 @@ __all__ = [
     "ProvisioningJobStep",
     "Backup",
     "AuditLog",
+    "PlatformBranding",
     "WpReleaseArtifact",
     "WpRolloutJob",
 ]
