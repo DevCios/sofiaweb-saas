@@ -79,18 +79,31 @@ class PowerDnsClient:
         content: str,
         ttl: int = 300,
     ) -> dict[str, Any]:
-        fqdn = canonical_fqdn(name)
-        rtype = record_type.upper()
-        formatted = format_txt_content(content) if rtype == "TXT" else content
-        rrset = {
-            "name": fqdn,
-            "type": rtype,
-            "ttl": ttl,
-            "changetype": "REPLACE",
-            "records": [{"content": formatted, "disabled": False}],
-        }
-        await self.patch_rrsets([rrset])
-        return {"name": fqdn, "type": rtype, "ttl": ttl, "content": formatted}
+        return (await self.upsert_records([
+            {"name": name, "record_type": record_type, "content": content, "ttl": ttl}
+        ]))[0]
+
+    async def upsert_records(self, records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Replace multiple independent RRsets in one authoritative DNS API request."""
+        rrsets: list[dict[str, Any]] = []
+        results: list[dict[str, Any]] = []
+        for record in records:
+            fqdn = canonical_fqdn(str(record["name"]))
+            rtype = str(record["record_type"]).upper()
+            content = str(record["content"])
+            ttl = int(record.get("ttl", 300))
+            formatted = format_txt_content(content) if rtype == "TXT" else content
+            rrsets.append({
+                "name": fqdn,
+                "type": rtype,
+                "ttl": ttl,
+                "changetype": "REPLACE",
+                "records": [{"content": formatted, "disabled": False}],
+            })
+            results.append({"name": fqdn, "type": rtype, "ttl": ttl, "content": formatted})
+        if rrsets:
+            await self.patch_rrsets(rrsets)
+        return results
 
     async def delete_record(self, *, name: str, record_type: str) -> None:
         rrset = {

@@ -1,3 +1,4 @@
+import asyncio
 from datetime import timedelta
 import re
 import secrets
@@ -253,63 +254,40 @@ async def execute_provisioning_job(
             zone = await get_zone()
             created: list[str] = []
             vps2_ip = providers.powerdns.config.VPS2_PUBLIC_IPV4
+            records: list[dict[str, Any]] = []
+            db_records: list[tuple[str, DnsRecordType, str]] = []
             if limits.includes_hosting:
-                rec = await providers.powerdns.upsert_record(
-                    name=fqdn, record_type="A", content=vps2_ip, ttl=300
-                )
-                await _upsert_dns_record_row(
-                    db,
-                    zone_id=zone.id,
-                    subdomain_id=sd.id,
-                    name=fqdn,
-                    record_type=DnsRecordType.A,
-                    content=rec["content"],
-                )
+                records.append({"name": fqdn, "record_type": "A", "content": vps2_ip, "ttl": 300})
+                db_records.append((fqdn, DnsRecordType.A, vps2_ip))
                 created.append(f"A {fqdn} -> {vps2_ip}")
 
             if limits.includes_email:
                 mail_host = canonical_fqdn(providers.powerdns.config.MAIL_PRIMARY_HOSTNAME)
                 mx_content = f"10 {mail_host}"
-                await providers.powerdns.upsert_record(
-                    name=fqdn, record_type="MX", content=mx_content, ttl=300
-                )
-                await _upsert_dns_record_row(
-                    db,
-                    zone_id=zone.id,
-                    subdomain_id=sd.id,
-                    name=fqdn,
-                    record_type=DnsRecordType.MX,
-                    content=mx_content,
-                )
+                records.append({"name": fqdn, "record_type": "MX", "content": mx_content, "ttl": 300})
+                db_records.append((fqdn, DnsRecordType.MX, mx_content))
                 spf_val = f"v=spf1 mx ip4:{vps2_ip} -all"
-                spf_rec = await providers.powerdns.upsert_record(
-                    name=fqdn, record_type="TXT", content=spf_val, ttl=300
-                )
-                await _upsert_dns_record_row(
-                    db,
-                    zone_id=zone.id,
-                    subdomain_id=sd.id,
-                    name=fqdn,
-                    record_type=DnsRecordType.TXT,
-                    content=spf_rec["content"],
-                )
+                records.append({"name": fqdn, "record_type": "TXT", "content": spf_val, "ttl": 300})
+                db_records.append((fqdn, DnsRecordType.TXT, spf_val))
                 dmarc_name = f"_dmarc.{fqdn}"
                 dmarc_val = (
                     f"v=DMARC1; p=quarantine; rua=mailto:{providers.powerdns.config.DMARC_RUA_EMAIL}; "
                     "adkim=r; aspf=r"
                 )
-                dmarc_rec = await providers.powerdns.upsert_record(
-                    name=dmarc_name, record_type="TXT", content=dmarc_val, ttl=300
-                )
-                await _upsert_dns_record_row(
-                    db,
-                    zone_id=zone.id,
-                    subdomain_id=sd.id,
-                    name=dmarc_name,
-                    record_type=DnsRecordType.TXT,
-                    content=dmarc_rec["content"],
-                )
+                records.append({"name": dmarc_name, "record_type": "TXT", "content": dmarc_val, "ttl": 300})
+                db_records.append((dmarc_name, DnsRecordType.TXT, dmarc_val))
                 created.extend([f"MX {fqdn}", f"TXT(SPF) {fqdn}", f"TXT(DMARC) {dmarc_name}"])
+            if records:
+                saved_records = await providers.powerdns.upsert_records(records)
+                for (name, record_type, _), saved in zip(db_records, saved_records, strict=True):
+                    await _upsert_dns_record_row(
+                        db,
+                        zone_id=zone.id,
+                        subdomain_id=sd.id,
+                        name=name,
+                        record_type=record_type,
+                        content=saved["content"],
+                    )
             return {"records": created}
 
         if step_name == "create_cyberpanel_site":
@@ -488,17 +466,22 @@ async def execute_provisioning_job(
             secrets_bag = decrypt_secret_payload(wizard.encrypted_secrets)
             mb_passwords: dict[str, str] = secrets_bag.get("mailbox_passwords") or {}
 
-            created_mbs: list[str] = []
-            for m in wizard.email_config_meta.get("mailboxes") or []:
-                pw = mb_passwords.get(m["local_part"])
-                if not pw:
-                    raise RuntimeError(f"Falta contraseña cifrada para {m['email_address']}.")
-                await providers.mailu.create_user(
-                    email=m["email_address"],
-                    password=pw,
-                    quota_bytes=int(m["quota_mb"]) * 1024 * 1024,
-                    displayed_name=m.get("display_name"),
+            mailboxes = wizard.email_config_meta.get("mailboxes") or []
+            for mailbox in mailboxes:
+                if not mb_passwords.get(mailbox["local_part"]):
+                    raise RuntimeError(f"Falta contraseña cifrada para {mailbox['email_address']}.")
+            await asyncio.gather(*(
+                providers.mailu.create_user(
+                    email=mailbox["email_address"],
+                    password=mb_passwords[mailbox["local_part"]],
+                    quota_bytes=int(mailbox["quota_mb"]) * 1024 * 1024,
+                    displayed_name=mailbox.get("display_name"),
                 )
+                for mailbox in mailboxes
+            ))
+
+            created_mbs: list[str] = []
+            for m in mailboxes:
                 mb_row = (
                     await db.execute(
                         select(Mailbox).where(Mailbox.email_address == m["email_address"])
@@ -519,12 +502,16 @@ async def execute_provisioning_job(
                     mb_row.mailu_synced_at = utc_now()
                 created_mbs.append(m["email_address"])
 
-            created_aliases: list[str] = []
-            for a in wizard.email_config_meta.get("aliases") or []:
-                await providers.mailu.create_alias(
-                    source_email=a["source_email"],
-                    destinations=a["destinations"],
+            aliases = wizard.email_config_meta.get("aliases") or []
+            await asyncio.gather(*(
+                providers.mailu.create_alias(
+                    source_email=alias["source_email"],
+                    destinations=alias["destinations"],
                 )
+                for alias in aliases
+            ))
+            created_aliases: list[str] = []
+            for a in aliases:
                 al_row = (
                     await db.execute(
                         select(EmailAlias).where(EmailAlias.source_email == a["source_email"])
@@ -613,8 +600,10 @@ async def execute_provisioning_job(
             ).scalars().all()
             if not mbs:
                 raise RuntimeError("No hay buzones creados para verificar.")
-            for mb in mbs:
-                user_info = await providers.mailu.get_user(mb.email_address)
+            user_results = await asyncio.gather(*(
+                providers.mailu.get_user(mb.email_address) for mb in mbs
+            ))
+            for mb, user_info in zip(mbs, user_results, strict=True):
                 if not user_info.get("enabled", True):
                     raise RuntimeError(f"El buzón {mb.email_address} no está habilitado en Mailu.")
             return {"verified_mailboxes": len(mbs)}

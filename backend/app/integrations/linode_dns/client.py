@@ -1,3 +1,4 @@
+import asyncio
 from typing import Any
 
 import httpx
@@ -150,35 +151,42 @@ class LinodeDNSClient:
         content: str,
         ttl: int = 300,
     ) -> dict[str, Any]:
+        return (await self.upsert_records([
+            {"name": name, "record_type": record_type, "content": content, "ttl": ttl}
+        ]))[0]
+
+    async def upsert_records(self, records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """List the zone once, then apply independent RRset changes concurrently."""
+        if not records:
+            return []
         domain_id = await self._get_domain_id()
-        relative_name = self._relative_name(name)
-        rtype = record_type.upper()
-        records = await self._list_records(domain_id)
-        existing = next(
-            (
-                record
-                for record in records
+        current = await self._list_records(domain_id)
+        operations: list[tuple[str, str, dict[str, Any]]] = []
+        results: list[dict[str, Any]] = []
+        for item in records:
+            name = str(item["name"])
+            rtype = str(item["record_type"]).upper()
+            content = str(item["content"])
+            ttl = int(item.get("ttl", 300))
+            relative_name = self._relative_name(name)
+            existing = next((
+                record for record in current
                 if str(record.get("type", "")).upper() == rtype
                 and (record.get("name") or "").rstrip(".").lower()
                 == relative_name.rstrip(".").lower()
-            ),
-            None,
-        )
-        payload = self._payload(rtype, relative_name, content, ttl)
-        if existing:
-            await self._request(
-                "PUT",
-                f"/domains/{domain_id}/records/{existing['id']}",
-                payload=payload,
-            )
-        else:
-            await self._request("POST", f"/domains/{domain_id}/records", payload=payload)
-        return {
-            "name": canonical_fqdn(name),
-            "type": rtype,
-            "ttl": ttl,
-            "content": content,
-        }
+            ), None)
+            payload = self._payload(rtype, relative_name, content, ttl)
+            if existing:
+                method, path = "PUT", f"/domains/{domain_id}/records/{existing['id']}"
+            else:
+                method, path = "POST", f"/domains/{domain_id}/records"
+            operations.append((method, path, payload))
+            results.append({"name": canonical_fqdn(name), "type": rtype, "ttl": ttl, "content": content})
+        await asyncio.gather(*(
+            self._request(method, path, payload=payload)
+            for method, path, payload in operations
+        ))
+        return results
 
     async def verify_records_exist(self, expected: list[tuple[str, str]]) -> dict[str, Any]:
         domain_id = await self._get_domain_id()
