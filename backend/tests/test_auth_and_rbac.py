@@ -27,6 +27,7 @@ async def test_register_login_refresh_and_me(client: AsyncClient) -> None:
             "email": "cliente1@ejemplo.pe",
             "password": "Password2026!",
             "full_name": "Otro",
+            "turnstile_token": "test-turnstile-token",
         },
     )
     assert dup.status_code == 409
