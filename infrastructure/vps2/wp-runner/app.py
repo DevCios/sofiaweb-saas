@@ -1058,28 +1058,39 @@ def get_releases_status() -> dict[str, Any]:
 
 @app.post("/wp/releases/core/stage", dependencies=[Depends(verify_bearer_token)])
 def stage_core_release(payload: CoreStageRequest) -> dict[str, Any]:
-    target_dir = get_releases_root() / "core" / payload.version
-    target_dir.mkdir(parents=True, exist_ok=True)
-    # WP-CLI runs as WP_RELEASE_SYSTEM_USER while the runner creates the directory.
-    # The bootstrap makes this tree setgid and group-writable for that release user.
-    target_dir.chmod(0o2775)
-    run_release_wp_cli(
-        target_dir,
-        [
-            "core",
-            "download",
-            f"--version={payload.version}",
-            f"--locale={payload.locale}",
-            "--skip-content",
-            "--force",
-        ],
-    )
-    # Guarantee world-readable permissions so isolated tenant users can read/execute shared core PHP files.
-    for path in (target_dir, *target_dir.rglob("*")):
+    core_root = get_releases_root() / "core"
+    core_root.mkdir(parents=True, exist_ok=True)
+    target_dir = core_root / payload.version
+
+    # Core releases are immutable: an already populated version is left intact (idempotent).
+    if not (target_dir / "wp-load.php").is_file():
+        staging_dir = Path(tempfile.mkdtemp(dir=str(core_root), prefix=f".stage-{payload.version}-"))
         try:
-            path.chmod(0o755 if path.is_dir() else 0o644)
-        except PermissionError:
-            pass
+            # Allow WP_RELEASE_SYSTEM_USER (group) to write downloaded files into the staging dir.
+            staging_dir.chmod(0o2775)
+            run_release_wp_cli(
+                staging_dir,
+                [
+                    "core",
+                    "download",
+                    f"--version={payload.version}",
+                    f"--locale={payload.locale}",
+                    "--skip-content",
+                    "--force",
+                ],
+            )
+            # Guarantee world-readable permissions so isolated tenant users can read/execute shared core PHP files.
+            for path in (staging_dir, *staging_dir.rglob("*")):
+                try:
+                    path.chmod(0o755 if path.is_dir() else 0o644)
+                except PermissionError:
+                    pass
+            if target_dir.is_dir():
+                target_dir.rmdir()  # only succeeds if empty
+            os.replace(staging_dir, target_dir)
+        finally:
+            if staging_dir.exists():
+                shutil.rmtree(staging_dir, ignore_errors=True)
     return {"ok": True, "component": "CORE", "version": payload.version, "path": str(target_dir)}
 
 

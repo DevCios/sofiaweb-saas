@@ -14,7 +14,15 @@ set -a
 source "$ENV_FILE"
 set +a
 [[ -n "${WP_RUNNER_API_TOKEN:-}" ]] || { echo "WP_RUNNER_API_TOKEN vacío." >&2; exit 1; }
-curl -fsS --max-time 5 "$API/health" | grep -q 'gonpe-wp-runner' || {
+ready=0
+for _ in $(seq 1 15); do
+  if curl -fsS --max-time 3 "$API/health" 2>/dev/null | grep -q 'gonpe-wp-runner'; then
+    ready=1
+    break
+  fi
+  sleep 1
+done
+[[ "$ready" -eq 1 ]] || {
   echo "El WP runner privado no responde en $API." >&2
   exit 1
 }
