@@ -78,7 +78,7 @@ class CyberPanelClient:
         db_password: str,
     ) -> dict[str, Any]:
         data = await self._post(
-            "/api/submitDBCreation",
+            "/dataBases/submitDBCreation",
             {
                 "databaseWebsite": domain_name,
                 "dbName": db_name,

@@ -83,7 +83,7 @@ class FakeVps2Infra:
         self.cyberpanel_calls.append(request.url.path)
         if request.url.path == "/api/createWebsite":
             return httpx.Response(200, json={"createWebSiteStatus": 1})
-        if request.url.path == "/api/submitDBCreation":
+        if request.url.path == "/dataBases/submitDBCreation":
             return httpx.Response(200, json={"createDBStatus": 1})
         if request.url.path == "/api/issueSSL":
             return httpx.Response(200, json={"SSL": 1})
