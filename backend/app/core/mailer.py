@@ -107,7 +107,7 @@ async def send_provisioning_completed_email(
             if wp_admin_user:
                 lines.append(f"- Usuario WordPress: {wp_admin_user}")
     if mailboxes:
-        lines.append("- Webmail corporativo: https://mail.gon.pe")
+        lines.append("- Webmail corporativo: https://mail.gon.pe/webmail")
         lines.append(f"- Buzones activos: {', '.join(mailboxes)}")
         lines.append("- IMAP: mail.gon.pe (puerto 993 SSL) | SMTP: mail.gon.pe (puerto 587 STARTTLS)")
     lines.extend(["", f"Gestiona tus servicios en cualquier momento desde: {panel_url}", ""])
@@ -123,7 +123,7 @@ async def send_provisioning_completed_email(
                 + "</li>"
             )
     if mailboxes:
-        html_items.append('<li><strong>Webmail:</strong> <a href="https://mail.gon.pe">https://mail.gon.pe</a></li>')
+        html_items.append('<li><strong>Webmail:</strong> <a href="https://mail.gon.pe/webmail">https://mail.gon.pe/webmail</a></li>')
         html_items.append(f"<li><strong>Buzones:</strong> {', '.join(mailboxes)}</li>")
         html_items.append("<li><strong>IMAP / SMTP:</strong> <code>mail.gon.pe</code> (IMAP 993 SSL · SMTP 587 STARTTLS)</li>")
 

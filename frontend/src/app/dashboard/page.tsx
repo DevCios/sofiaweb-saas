@@ -694,7 +694,7 @@ export default function ClientDashboardPage() {
                   </p>
                 </div>
                 <a
-                  href="https://mail.gon.pe"
+                  href="https://mail.gon.pe/webmail"
                   target="_blank"
                   rel="noreferrer"
                   className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700"
