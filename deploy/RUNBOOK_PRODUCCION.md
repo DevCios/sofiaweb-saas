@@ -97,7 +97,7 @@ El AXFR de esta etapa restringe por IP pública de VPS 1 y viaja entre los dos V
      bash /opt/gonpe-wp-runner/setup_shared_releases.sh
      ```
    - Configurar `/etc/gonpe/wp-runner.env` con `WP_RUNNER_API_TOKEN` (y opcionalmente `WP_RELEASES_BASE_DIR=/opt/gonpe/wp-releases`, `WP_RELEASE_SYSTEM_USER=gonpe_rel`).
-   - El helper monta las releases como solo lectura en `/home/<tenant>/.gonpe-shared-releases` para respetar `restrained 1`; verificar que `open_basedir` permita lectura bajo `/home/<tenant>/`.
+   - El helper monta las releases como solo lectura en `/home/<tenant>/.gonpe-shared-releases` para respetar `restrained 1`. El servicio `gonpe-wp-shared-mounts.service`, instalado por el bootstrap, restaura esos montajes al arrancar y evita modificar `/etc/fstab` durante cada aprovisionamiento. Verificar que `open_basedir` permita lectura bajo `/home/<tenant>/`.
    - Instalar e iniciar `gonpe-wp-runner.service` escuchando únicamente en `10.50.0.2:8450`.
    - Antes de habilitar pedidos, verificar en VPS 2 que `systemctl is-active gonpe-wp-runner` responda `active`, que `ss -lntp` muestre `10.50.0.2:8450` (no `0.0.0.0:8450`) y que `curl http://10.50.0.2:8450/health` responda `{"status":"ok","service":"gonpe-wp-runner"}` desde VPS 1.
    - Sincronizar el valor de `WP_RUNNER_API_TOKEN` entre `/etc/gonpe/wp-runner.env` en VPS 2 y el entorno privado del backend de producción en VPS 1. No usar el runner real desde el overlay de staging, que está conectado al simulador `vps2-local`.

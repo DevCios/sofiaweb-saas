@@ -1,0 +1,12 @@
+[Unit]
+Description=Restore read-only GON.PE WordPress release mounts
+After=local-fs.target
+Before=lshttpd.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/gonpe-wp-shared-mounts
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

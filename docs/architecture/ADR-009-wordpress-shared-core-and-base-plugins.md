@@ -77,5 +77,5 @@ Adoptar una **arquitectura híbrida de código compartido en solo-lectura con da
   - Actualizaciones centralizadas separadas para WordPress Core y cada plugin base desde un solo panel, con auditoría y rollback en segundos.
   - Los clientes conservan libertad para instalar plugins propios sin comprometer archivos compartidos (protegidos por permisos OS `root` read-only).
 - **Trade-offs / Cuidados:**
-  - El helper crea un bind mount persistente de solo lectura en `/home/<tenant>/.gonpe-shared-releases`; al estar bajo `VH_ROOT`, funciona con `restrained 1` sin abrir acceso al árbol global `/opt/gonpe/wp-releases`. PHP debe permitir lectura bajo `/home/<tenant>/` en `open_basedir`.
+- El helper crea un bind mount de solo lectura en `/home/<tenant>/.gonpe-shared-releases`; al estar bajo `VH_ROOT`, funciona con `restrained 1` sin abrir acceso al árbol global `/opt/gonpe/wp-releases`. El servicio `gonpe-wp-shared-mounts.service` restaura los bind mounts existentes en cada arranque; el aprovisionamiento no escribe `/etc/fstab`. PHP debe permitir lectura bajo `/home/<tenant>/` en `open_basedir`.
   - Los rollouts de Core deben ejecutar `wp core update-db` por tenant tras cambiar el symlink del canal.
