@@ -8,12 +8,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.api.deps import get_client_ip, get_current_user
+from app.core.config import settings
 from app.core.enums import CustomerStatus, UserRole
+from app.core.mailer import send_password_reset_email
 from app.core.security import (
     create_access_token,
+    create_password_reset_token,
     create_refresh_token,
     decode_token,
     hash_password,
+    password_fingerprint,
     verify_password,
 )
 from app.integrations.turnstile.client import (
@@ -26,9 +30,11 @@ from app.db.session import get_db
 from app.models.user import Customer, User
 from app.modules.audit.service import record_audit
 from app.modules.auth.schemas import (
+    ForgotPasswordRequest,
     LoginRequest,
     RefreshRequest,
     RegisterRequest,
+    ResetPasswordRequest,
     TokenResponse,
     UserOut,
 )
@@ -213,3 +219,105 @@ async def refresh_token(
 @router.get("/me", response_model=UserOut)
 async def me(current_user: User = Depends(get_current_user)) -> UserOut:
     return UserOut.model_validate(current_user)
+
+
+@router.post("/forgot-password")
+async def forgot_password(
+    payload: ForgotPasswordRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, str]:
+    """Initiates single-use password reset without leaking whether the email exists."""
+    normalized_email = payload.email.strip().lower()
+    user = (
+        await db.execute(
+            select(User).where(
+                User.email == normalized_email,
+                User.deleted_at.is_(None),
+                User.is_active.is_(True),
+            )
+        )
+    ).scalar_one_or_none()
+
+    if user:
+        token = create_password_reset_token(user.id, user.password_hash)
+        reset_url = f"{settings.PUBLIC_APP_URL.rstrip('/')}/reset-password?token={token}"
+        sent = await send_password_reset_email(
+            to_email=user.email,
+            full_name=user.full_name,
+            reset_url=reset_url,
+        )
+        await record_audit(
+            db,
+            action="auth.password_reset.requested",
+            resource_type="user",
+            resource_id=user.id,
+            actor=user,
+            actor_ip=get_client_ip(request),
+            after_state={"email_sent": sent},
+        )
+        await db.commit()
+
+    return {
+        "message": (
+            "Si el correo está registrado en GON.PE, recibirás un enlace para restablecer tu "
+            f"contraseña (válido por {settings.PASSWORD_RESET_EXPIRE_MINUTES} minutos)."
+        )
+    }
+
+
+@router.post("/reset-password")
+async def reset_password(
+    payload: ResetPasswordRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, str]:
+    """Completes a single-use password reset using the signed reset token."""
+    try:
+        decoded = decode_token(payload.token)
+    except jwt.PyJWTError:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="El enlace de recuperación es inválido o ha expirado.",
+        )
+
+    if decoded.get("type") != "password_reset":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Token de recuperación inválido.",
+        )
+
+    try:
+        user_id = UUID(str(decoded.get("sub")))
+    except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Token de recuperación inválido.",
+        )
+
+    user = (
+        await db.execute(
+            select(User).where(
+                User.id == user_id,
+                User.deleted_at.is_(None),
+                User.is_active.is_(True),
+            )
+        )
+    ).scalar_one_or_none()
+    if not user or decoded.get("pwd") != password_fingerprint(user.password_hash):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="El enlace de recuperación ya fue utilizado o expiró.",
+        )
+
+    user.password_hash = hash_password(payload.new_password)
+    await record_audit(
+        db,
+        action="auth.password_reset.completed",
+        resource_type="user",
+        resource_id=user.id,
+        actor=user,
+        actor_ip=get_client_ip(request),
+    )
+    await db.commit()
+    return {"message": "Contraseña actualizada correctamente. Ya puedes iniciar sesión."}

@@ -392,10 +392,26 @@ export interface EmailService {
   created_at: string;
 }
 
+export interface SubscriptionSummary {
+  id: string;
+  order_id: string;
+  plan_code: string;
+  plan_name: string;
+  billing_cycle: BillingCycle;
+  price_pen: string;
+  subdomain_fqdn: string;
+  status: string;
+  current_period_start: string | null;
+  current_period_end: string | null;
+  auto_renew: boolean;
+  created_at: string;
+}
+
 export interface CustomerServicesOverview {
   hosting_services: HostingService[];
   email_services: EmailService[];
   provisioning_jobs: ProvisioningJob[];
+  subscriptions?: SubscriptionSummary[];
 }
 
 export interface ServerAlert {

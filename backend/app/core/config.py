@@ -15,9 +15,20 @@ class Settings(BaseSettings):
     APP_ENV: str = "development"
     APP_NAME: str = "GON.PE"
     BASE_DOMAIN: str = "gon.pe"
+    PUBLIC_APP_URL: str = "https://gon.pe"
     API_V1_PREFIX: str = "/api/v1"
     CORS_ORIGINS: str = "http://localhost:3000,http://127.0.0.1:3000"
     BRANDING_STORAGE_PATH: str = "./var/branding"
+
+    # Transactional SMTP (e.g. mail.gon.pe:587 STARTTLS)
+    SMTP_HOST: str = ""
+    SMTP_PORT: int = 587
+    SMTP_USER: str = ""
+    SMTP_PASSWORD: str = ""
+    SMTP_FROM_EMAIL: str = "no-reply@gon.pe"
+    SMTP_FROM_NAME: str = "GON.PE"
+    SMTP_USE_TLS: bool = True
+    PASSWORD_RESET_EXPIRE_MINUTES: int = 30
 
     # Production uses PostgreSQL (postgresql+asyncpg://...).
     # Local dev defaults to async SQLite so Phase 1 can run without Docker if needed.

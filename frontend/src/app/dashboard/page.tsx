@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import {
   CreditCard,
+  ExternalLink,
   Globe,
   HelpCircle,
   Home,
@@ -17,6 +18,7 @@ import {
   XCircle,
 } from "lucide-react";
 
+import { useBranding } from "@/components/BrandingProvider";
 import { Navbar } from "@/components/Navbar";
 import { ProvisioningProgressCard } from "@/components/ProvisioningProgressCard";
 import { api, getStoredUser } from "@/lib/api";
@@ -54,6 +56,7 @@ const MENU: { key: TabKey; label: string; icon: typeof Home }[] = [
 ];
 
 export default function ClientDashboardPage() {
+  const { branding } = useBranding();
   const router = useRouter();
   const [tab, setTab] = useState<TabKey>("inicio");
   const [user, setUser] = useState<UserOut | null>(null);
@@ -620,7 +623,7 @@ export default function ClientDashboardPage() {
               ) : (
                 <div className="grid gap-4 sm:grid-cols-2">
                   {services.hosting_services.map((hs) => (
-                    <div key={hs.id} className="rounded-xl border border-slate-200 p-4 space-y-2 text-sm">
+                    <div key={hs.id} className="rounded-xl border border-slate-200 p-4 space-y-3 text-sm">
                       <div className="flex items-center justify-between">
                         <a
                           href={`https://${hs.subdomain_fqdn}`}
@@ -636,12 +639,44 @@ export default function ClientDashboardPage() {
                       </div>
                       <p className="text-xs text-slate-600">
                         Modalidad: <strong>{hs.site_mode === "STATIC" ? "Sitio estático propio" : "WordPress"}</strong>
-                        {hs.site_mode !== "STATIC" && <> • Sitio: <strong>{hs.wp_site_title || "-"}</strong> • Plantilla: <code>{hs.wp_theme || "-"}</code></>}
+                        {hs.site_mode !== "STATIC" && (
+                          <>
+                            {" "}• Sitio: <strong>{hs.wp_site_title || "-"}</strong> • Plantilla:{" "}
+                            <code>{hs.wp_theme || "-"}</code>
+                          </>
+                        )}
                       </p>
+                      {hs.site_mode !== "STATIC" && hs.wp_admin_user && (
+                        <p className="text-xs text-slate-600">
+                          Usuario administrador WordPress: <code className="font-mono font-semibold text-slate-900">{hs.wp_admin_user}</code>
+                        </p>
+                      )}
                       <p className="text-xs text-slate-600">
                         SSL: <strong>{hs.ssl_status}</strong> • Disco: {hs.disk_used_mb} /{" "}
                         {hs.disk_quota_mb} MB
                       </p>
+                      <div className="flex flex-wrap gap-2 pt-1">
+                        <a
+                          href={`https://${hs.subdomain_fqdn}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                        >
+                          Abrir sitio
+                          <ExternalLink className="h-3.5 w-3.5" />
+                        </a>
+                        {hs.site_mode !== "STATIC" && (
+                          <a
+                            href={`https://${hs.subdomain_fqdn}/wp-admin`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
+                          >
+                            Ingresar a wp-admin
+                            <ExternalLink className="h-3.5 w-3.5" />
+                          </a>
+                        )}
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -651,7 +686,38 @@ export default function ClientDashboardPage() {
 
           {tab === "correos" && (
             <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-5">
-              <h2 className="text-lg font-bold text-slate-900">Mis correos empresariales</h2>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-lg font-bold text-slate-900">Mis correos empresariales</h2>
+                  <p className="text-xs text-slate-500">
+                    Accede desde Webmail o configura tus buzones en Outlook, Gmail o tu celular.
+                  </p>
+                </div>
+                <a
+                  href="https://mail.gon.pe"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700"
+                >
+                  Abrir Webmail (mail.gon.pe)
+                  <ExternalLink className="h-3.5 w-3.5" />
+                </a>
+              </div>
+
+              <div className="grid gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4 text-xs sm:grid-cols-2">
+                <div>
+                  <p className="font-bold text-slate-800">Correo entrante (IMAP)</p>
+                  <p className="mt-1 font-mono text-slate-600">
+                    Servidor: <strong>mail.gon.pe</strong> • Puerto: <strong>993</strong> (SSL/TLS)
+                  </p>
+                </div>
+                <div>
+                  <p className="font-bold text-slate-800">Correo saliente (SMTP)</p>
+                  <p className="mt-1 font-mono text-slate-600">
+                    Servidor: <strong>mail.gon.pe</strong> • Puerto: <strong>587</strong> (STARTTLS)
+                  </p>
+                </div>
+              </div>
               {services.email_services.length === 0 ? (
                 <p className="text-sm text-slate-500">No tienes dominios de correo aprovisionados todavía.</p>
               ) : (
@@ -722,14 +788,124 @@ export default function ClientDashboardPage() {
             </div>
           )}
 
-          {["suscripciones", "soporte"].includes(tab) && (
-            <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-sm">
-              <h2 className="text-lg font-bold text-slate-900 capitalize">{tab}</h2>
-              <p className="mt-2 text-sm text-slate-500 max-w-md mx-auto">
-                Esta sección se conectará con tus servicios activos a medida que completemos la
-                integración con PAY SOFIA (Fase 2), el Wizard de configuración (Fase 3) y el
-                aprovisionamiento en VPS 2 (Fase 4).
-              </p>
+          {tab === "suscripciones" && (
+            <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-4">
+              <div>
+                <h2 className="text-lg font-bold text-slate-900">Mis suscripciones</h2>
+                <p className="text-xs text-slate-500">
+                  Consulta la vigencia, ciclo de facturación y estado de cada plan contratado.
+                </p>
+              </div>
+              {!services.subscriptions || services.subscriptions.length === 0 ? (
+                <p className="text-sm text-slate-500">
+                  Aún no tienes suscripciones activas. Se activan automáticamente al completar el aprovisionamiento de tu pedido.
+                </p>
+              ) : (
+                <div className="space-y-3">
+                  {services.subscriptions.map((sub) => (
+                    <div
+                      key={sub.id}
+                      className="flex flex-col gap-2 rounded-xl border border-slate-200 p-4 sm:flex-row sm:items-center sm:justify-between text-sm"
+                    >
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-bold text-slate-900">{sub.plan_name}</span>
+                          <span className="font-mono text-xs text-indigo-700">{sub.subdomain_fqdn}</span>
+                        </div>
+                        <p className="text-xs text-slate-500">
+                          PEN {sub.price_pen} • Ciclo: {sub.billing_cycle}
+                          {sub.current_period_end && (
+                            <>
+                              {" "}• Vigente hasta:{" "}
+                              <strong>
+                                {new Date(sub.current_period_end).toLocaleDateString("es-PE")}
+                              </strong>
+                            </>
+                          )}
+                        </p>
+                      </div>
+                      <span
+                        className={`self-start sm:self-center rounded-full px-3 py-1 text-xs font-semibold ${
+                          sub.status === "ACTIVE"
+                            ? "bg-emerald-100 text-emerald-800"
+                            : sub.status === "PAST_DUE" || sub.status === "SUSPENDED"
+                              ? "bg-amber-100 text-amber-800"
+                              : "bg-slate-100 text-slate-700"
+                        }`}
+                      >
+                        {sub.status}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {tab === "soporte" && (
+            <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-6">
+              <div>
+                <h2 className="text-lg font-bold text-slate-900">Centro de Soporte {branding.brand_name}</h2>
+                <p className="text-xs text-slate-500">
+                  ¿Necesitas ayuda con tu subdominio, WordPress o correos? Escríbenos directamente.
+                </p>
+              </div>
+
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div className="rounded-xl border border-slate-200 p-4 space-y-2">
+                  <p className="text-sm font-bold text-slate-900">Correo de soporte técnico</p>
+                  <p className="text-xs text-slate-600">
+                    Indica tu subdominio y número de pedido para atenderte más rápido.
+                  </p>
+                  <a
+                    href={`mailto:${branding.support_email || "soporte@gon.pe"}`}
+                    className="inline-flex items-center gap-1.5 text-sm font-semibold text-indigo-600 hover:underline"
+                  >
+                    <Mail className="h-4 w-4" />
+                    {branding.support_email || "soporte@gon.pe"}
+                  </a>
+                </div>
+
+                {branding.support_url && (
+                  <div className="rounded-xl border border-slate-200 p-4 space-y-2">
+                    <p className="text-sm font-bold text-slate-900">Canal directo / Mesa de ayuda</p>
+                    <p className="text-xs text-slate-600">
+                      Atención en línea para consultas comerciales y técnicas.
+                    </p>
+                    <a
+                      href={branding.support_url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1.5 text-sm font-semibold text-indigo-600 hover:underline"
+                    >
+                      Abrir canal de soporte
+                      <ExternalLink className="h-4 w-4" />
+                    </a>
+                  </div>
+                )}
+              </div>
+
+              <div className="space-y-3 border-t border-slate-100 pt-4 text-xs text-slate-600">
+                <p className="text-sm font-bold text-slate-900">Preguntas frecuentes</p>
+                <div className="rounded-xl bg-slate-50 p-3.5 space-y-1">
+                  <p className="font-semibold text-slate-800">¿Cuánto demora en activarse mi sitio nuevo?</p>
+                  <p>
+                    Entre 2 y 5 minutos. La propagación DNS y la emisión automática del certificado SSL HTTPS pueden tomar unos minutos.
+                  </p>
+                </div>
+                <div className="rounded-xl bg-slate-50 p-3.5 space-y-1">
+                  <p className="font-semibold text-slate-800">¿Cómo configuro mi correo corporativo en Outlook o el celular?</p>
+                  <p>
+                    Usa tu dirección completa como usuario, servidor <code>mail.gon.pe</code>, IMAP puerto <strong>993 (SSL/TLS)</strong> y SMTP puerto <strong>587 (STARTTLS)</strong>.
+                  </p>
+                </div>
+                <div className="rounded-xl bg-slate-50 p-3.5 space-y-1">
+                  <p className="font-semibold text-slate-800">¿Puedo instalar mis propios plugins en WordPress?</p>
+                  <p>
+                    Sí. Los plugins base de caché y seguridad se actualizan automáticamente para tu tranquilidad, y puedes instalar o gestionar tus propios plugins desde <code>/wp-admin</code>.
+                  </p>
+                </div>
+              </div>
             </div>
           )}
         </main>

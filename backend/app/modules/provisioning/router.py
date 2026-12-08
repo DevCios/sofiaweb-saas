@@ -13,7 +13,8 @@ from app.api.deps import (
 from app.core.enums import UserRole
 from app.db.session import get_db
 from app.models.operations import ProvisioningJob, ProvisioningJobStep
-from app.models.order import Order
+from app.models.order import Order, Subscription
+from app.models.plan import Plan
 from app.models.service import EmailAlias, EmailDomain, EmailService, HostingService, Mailbox
 from app.models.subdomain import Subdomain
 from app.models.user import Customer, User
@@ -29,6 +30,7 @@ from app.modules.provisioning.schemas import (
     MailboxPasswordChangeRequest,
     ProvisioningJobOut,
     ProvisioningJobStepOut,
+    SubscriptionSummaryOut,
 )
 
 router = APIRouter(tags=["Aprovisionamiento y Servicios"])
@@ -147,10 +149,39 @@ async def get_my_services(
     ).scalars().all()
     jobs_out = [await _serialize_job(db, j) for j in jobs]
 
+    # Subscriptions
+    sub_rows = (
+        await db.execute(
+            select(Subscription, Plan, Subdomain.fqdn)
+            .join(Plan, Plan.id == Subscription.plan_id)
+            .join(Subdomain, Subdomain.id == Subscription.subdomain_id)
+            .where(Subscription.customer_id == customer.id, Subscription.deleted_at.is_(None))
+            .order_by(Subscription.created_at.desc())
+        )
+    ).all()
+    subs_out = [
+        SubscriptionSummaryOut(
+            id=sub.id,
+            order_id=sub.order_id,
+            plan_code=plan.code,
+            plan_name=plan.name,
+            billing_cycle=plan.billing_cycle,
+            price_pen=f"{plan.price_pen:.2f}",
+            subdomain_fqdn=fqdn,
+            status=sub.status,
+            current_period_start=sub.current_period_start,
+            current_period_end=sub.current_period_end,
+            auto_renew=sub.auto_renew,
+            created_at=sub.created_at,
+        )
+        for sub, plan, fqdn in sub_rows
+    ]
+
     return CustomerServicesOverviewOut(
         hosting_services=hosting_out,
         email_services=email_out,
         provisioning_jobs=jobs_out,
+        subscriptions=subs_out,
     )
 
 

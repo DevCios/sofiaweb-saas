@@ -3,7 +3,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from app.core.enums import ProvisioningJobStatus, ServiceStatus
+from app.core.enums import BillingCycle, ProvisioningJobStatus, ServiceStatus, SubscriptionStatus
 from app.modules.wizard.schemas import validate_strong_password
 
 
@@ -97,10 +97,26 @@ class EmailServiceOut(BaseModel):
     created_at: datetime
 
 
+class SubscriptionSummaryOut(BaseModel):
+    id: UUID
+    order_id: UUID
+    plan_code: str
+    plan_name: str
+    billing_cycle: BillingCycle
+    price_pen: str
+    subdomain_fqdn: str
+    status: SubscriptionStatus
+    current_period_start: datetime | None
+    current_period_end: datetime | None
+    auto_renew: bool
+    created_at: datetime
+
+
 class CustomerServicesOverviewOut(BaseModel):
     hosting_services: list[HostingServiceOut]
     email_services: list[EmailServiceOut]
     provisioning_jobs: list[ProvisioningJobOut]
+    subscriptions: list[SubscriptionSummaryOut] = Field(default_factory=list)
 
 
 class MailboxPasswordChangeRequest(BaseModel):

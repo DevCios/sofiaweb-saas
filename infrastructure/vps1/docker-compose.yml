@@ -67,6 +67,8 @@ services:
     command: ["celery", "-A", "workers.celery_app:celery_app", "worker", "--loglevel=info", "--concurrency=4"]
     env_file:
       - .env
+    volumes:
+      - branding_data:/app/var/branding
     depends_on:
       postgres:
         condition: service_healthy
@@ -85,6 +87,8 @@ services:
     command: ["celery", "-A", "workers.celery_app:celery_app", "beat", "--loglevel=info"]
     env_file:
       - .env
+    volumes:
+      - branding_data:/app/var/branding
     depends_on:
       redis:
         condition: service_healthy
@@ -133,4 +137,5 @@ volumes:
   postgres_data:
   redis_data:
   certbot_webroot:
+  branding_data:
   branding_data:

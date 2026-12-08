@@ -1,16 +1,14 @@
 "use client";
 
 import Link from "next/link";
-import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { Lock } from "lucide-react";
 
-import { useBranding } from "@/components/BrandingProvider";
+import { BrandLogo } from "@/components/BrandLogo";
 import { api, getCheckoutDraft, saveSession } from "@/lib/api";
 
 export default function LoginPage() {
-  const { branding } = useBranding();
   const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -46,15 +44,7 @@ export default function LoginPage() {
     <div className="min-h-screen flex flex-col justify-center bg-slate-50 px-4 py-12">
       <div className="mx-auto w-full max-w-md rounded-2xl border border-slate-200 bg-white p-8 shadow-sm">
         <Link href="/" className="mb-6 flex justify-center" aria-label="GON.PE, inicio">
-          <Image
-            src={branding.logo_url}
-            alt={`${branding.brand_name} — ${branding.tagline}`}
-            width={2180}
-            height={730}
-            priority
-            unoptimized
-            className="h-16 w-auto object-contain"
-          />
+          <BrandLogo className="h-16 w-auto object-contain" />
         </Link>
 
         <h1 className="text-center text-xl font-bold text-slate-900">Ingresa a tu panel</h1>
@@ -84,9 +74,17 @@ export default function LoginPage() {
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-              Contraseña
-            </label>
+            <div className="mb-1.5 flex items-center justify-between">
+              <label className="block text-xs font-semibold text-slate-700">
+                Contraseña
+              </label>
+              <Link
+                href="/forgot-password"
+                className="text-xs font-semibold text-indigo-600 hover:underline"
+              >
+                ¿Olvidaste tu contraseña?
+              </Link>
+            </div>
             <input
               type="password"
               required

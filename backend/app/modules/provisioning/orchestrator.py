@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.core.crypto import decrypt_secret_payload, encrypt_secret_payload
+from app.core.mailer import send_provisioning_completed_email
 from app.core.enums import (
     DnsRecordType,
     OrderStatus,
@@ -676,11 +677,35 @@ async def execute_provisioning_job(
                     "order_status": order.status.value,
                 },
             )
-            # Notification delivery is not wired yet; report that accurately instead
-            # of claiming the customer was contacted when only provisioning finished.
+            # Send activation email via configured SMTP (never fails provisioning if SMTP is unconfigured)
+            customer_user = (
+                await db.execute(select(User).where(User.id == order.customer.user_id))
+            ).scalar_one_or_none() if order.customer else None
+            sent_email = False
+            if customer_user:
+                hosting_ref = await get_hosting_service() if limits.includes_hosting else None
+                mb_list: list[str] = []
+                if limits.includes_email:
+                    _es_ref, ed_ref = await get_email_service_and_domain()
+                    mb_list = list(
+                        (
+                            await db.execute(
+                                select(Mailbox.email_address).where(Mailbox.email_domain_id == ed_ref.id)
+                            )
+                        ).scalars().all()
+                    )
+                sent_email = await send_provisioning_completed_email(
+                    to_email=customer_user.email,
+                    full_name=customer_user.full_name,
+                    subdomain_fqdn=fqdn,
+                    includes_hosting=limits.includes_hosting,
+                    site_mode=hosting_ref.site_mode if hosting_ref else "WORDPRESS",
+                    wp_admin_user=hosting_ref.wp_admin_user if hosting_ref else None,
+                    mailboxes=mb_list,
+                )
             return {
-                "notified": False,
-                "notification_status": "NOT_CONFIGURED",
+                "notified": sent_email,
+                "notification_status": "SENT" if sent_email else "SMTP_NOT_CONFIGURED",
                 "activated_at": finish_now.isoformat(),
             }
 
