@@ -134,12 +134,17 @@ class CyberPanelClient:
     ) -> dict[str, Any]:
         target_php = php_version or self.config.CYBERPANEL_PHP_VERSION
         data = await self._cloud_post(
-            "changePHP",
-            {"childDomain": domain_name, "phpSelection": target_php},
+            "submitChangePHP",
+            {
+                "childDomain": domain_name,
+                "domainName": domain_name,
+                "phpSelection": target_php,
+            },
         )
-        if data.get("changePHP") != 1 and data.get("status") != 1:
+        if data.get("changePHP") != 1:
             raise CyberPanelAPIError(
-                f"CyberPanel changePHP ({target_php}) falló para {domain_name}: {data.get('error_message')}"
+                f"CyberPanel submitChangePHP ({target_php}) falló para {domain_name}: "
+                f"{data.get('error_message') or data}"
             )
         return data
 

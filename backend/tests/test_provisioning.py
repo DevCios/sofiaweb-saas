@@ -91,7 +91,7 @@ class FakeVps2Infra:
                 return httpx.Response(200, json={"createDBStatus": 1})
             if controller == "issueSSL":
                 return httpx.Response(200, json={"SSL": 1, "status": 1})
-            if controller == "changePHP":
+            if controller == "submitChangePHP":
                 return httpx.Response(200, json={"changePHP": 1, "status": 1})
             return httpx.Response(200, json={"status": 1})
         if request.url.path == "/dataBases/submitDBCreation":
