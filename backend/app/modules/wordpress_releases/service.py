@@ -64,7 +64,7 @@ async def stage_artifact(
     slug: str,
     display_name: str,
     version: str,
-    locale: str = "es_PE",
+    locale: str = "es_MX",
     is_mandatory: bool = False,
     notes: str | None = None,
     actor: User | None = None,

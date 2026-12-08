@@ -14,7 +14,8 @@ class StageCoreReleaseRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     version: str = Field(min_length=3, max_length=40)
-    locale: str = Field(default="es_PE", pattern=r"^[a-z]{2}_[A-Z]{2}$")
+    # Use the locale verified for the shared WordPress Core release on VPS 2.
+    locale: str = Field(default="es_MX", pattern=r"^[a-z]{2}_[A-Z]{2}$")
     notes: str | None = Field(default=None, max_length=500)
 
     @field_validator("version")
