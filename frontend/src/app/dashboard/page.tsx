@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 
 import { Navbar } from "@/components/Navbar";
+import { ProvisioningProgressCard } from "@/components/ProvisioningProgressCard";
 import { api, getStoredUser } from "@/lib/api";
 import type {
   CustomerServicesOverview,
@@ -119,6 +120,19 @@ export default function ClientDashboardPage() {
     loadData();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  const hasActiveProvisioning = services.provisioning_jobs.some(
+    (j) => j.status === "QUEUED" || j.status === "RUNNING" || j.status === "RETRYING"
+  );
+
+  useEffect(() => {
+    if (!hasActiveProvisioning) return;
+    const timer = setInterval(() => {
+      loadData();
+    }, 5000);
+    return () => clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hasActiveProvisioning]);
 
   const handleCancelOrder = async (orderId: string) => {
     setStatusMessage(null);
@@ -280,6 +294,19 @@ export default function ClientDashboardPage() {
                   </p>
                 </div>
               </div>
+
+              {services.provisioning_jobs
+                .filter((j) => j.status !== "COMPLETED")
+                .map((job) => {
+                  const ord = orders.find((o) => o.id === job.order_id);
+                  return (
+                    <ProvisioningProgressCard
+                      key={job.id}
+                      job={job}
+                      subdomainFqdn={ord?.subdomain_fqdn}
+                    />
+                  );
+                })}
             </div>
           )}
 
@@ -546,44 +573,40 @@ export default function ClientDashboardPage() {
 
           {tab === "servicios" && (
             <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-5">
-              <h2 className="text-lg font-bold text-slate-900">Estado de Aprovisionamiento y Servicios</h2>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-lg font-bold text-slate-900">
+                    Estado de Aprovisionamiento y Servicios
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Sigue paso a paso la instalación automática de tu subdominio, sitio web y correo empresarial.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => loadData()}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  Actualizar estado
+                </button>
+              </div>
               {services.provisioning_jobs.length === 0 ? (
                 <p className="text-sm text-slate-500">
                   Aún no tienes trabajos de aprovisionamiento iniciados.
                 </p>
               ) : (
                 <div className="space-y-4">
-                  {services.provisioning_jobs.map((job) => (
-                    <div key={job.id} className="rounded-xl border border-slate-200 p-4 space-y-3">
-                      <div className="flex items-center justify-between">
-                        <span className="font-mono text-xs font-semibold text-slate-700">
-                          Job {job.id.slice(0, 8)} • Intentos: {job.attempts}
-                        </span>
-                        <span className="rounded-full bg-indigo-50 px-2.5 py-0.5 text-xs font-bold text-indigo-700">
-                          {job.status}
-                        </span>
-                      </div>
-                      {job.error_summary && (
-                        <p className="text-xs text-rose-700">{job.error_summary}</p>
-                      )}
-                      <div className="flex flex-wrap gap-1.5">
-                        {job.steps.map((s) => (
-                          <span
-                            key={s.id}
-                            className={`rounded-md px-2 py-0.5 text-[11px] font-medium ${
-                              s.status === "COMPLETED"
-                                ? "bg-emerald-50 text-emerald-700"
-                                : s.status === "FAILED"
-                                  ? "bg-rose-50 text-rose-700"
-                                  : "bg-slate-100 text-slate-600"
-                            }`}
-                          >
-                            {s.step_order}. {s.step_name}
-                          </span>
-                        ))}
-                      </div>
-                    </div>
-                  ))}
+                  {services.provisioning_jobs.map((job) => {
+                    const ord = orders.find((o) => o.id === job.order_id);
+                    return (
+                      <ProvisioningProgressCard
+                        key={job.id}
+                        job={job}
+                        subdomainFqdn={ord?.subdomain_fqdn}
+                      />
+                    );
+                  })}
                 </div>
               )}
             </div>

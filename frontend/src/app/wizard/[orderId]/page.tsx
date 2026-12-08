@@ -371,17 +371,25 @@ export default function ServiceWizardPage() {
 
             {/* Confirmed Banner */}
             {wizard.confirmed_at && (
-              <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-6 space-y-2">
+              <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-6 space-y-3">
                 <div className="flex items-center gap-2 text-emerald-800">
                   <CheckCircle2 className="h-6 w-6" />
-                  <h2 className="text-lg font-bold">Configuración confirmada y en cola</h2>
+                  <h2 className="text-lg font-bold">¡Configuración confirmada! Tu servicio se está instalando</h2>
                 </div>
                 <p className="text-sm text-emerald-900">
-                  El trabajo de aprovisionamiento{" "}
-                  <code className="font-mono font-bold">{wizard.provisioning_job_id}</code> fue
-                  registrado para <strong>{wizard.subdomain_fqdn}</strong>. Puedes monitorear su
-                  progreso desde tu panel.
+                  Iniciamos el aprovisionamiento automático para <strong>{wizard.subdomain_fqdn}</strong>.
+                  El proceso completo suele tardar entre <strong>2 y 5 minutos</strong> (pasos como
+                  la propagación DNS, la instalación de WordPress y la emisión del certificado SSL HTTPS
+                  toman unos minutos y son completamente normales).
                 </p>
+                <div className="pt-1">
+                  <Link
+                    href="/dashboard"
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800 transition"
+                  >
+                    Ver progreso paso a paso en mi panel →
+                  </Link>
+                </div>
               </div>
             )}
 

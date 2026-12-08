@@ -12,7 +12,6 @@ import {
   LayoutDashboard,
   Package,
   Palette,
-  Play,
   Receipt,
   RefreshCw,
   RotateCcw,
@@ -25,6 +24,7 @@ import {
 } from "lucide-react";
 
 import { Navbar } from "@/components/Navbar";
+import { ProvisioningProgressCard } from "@/components/ProvisioningProgressCard";
 import { useBranding } from "@/components/BrandingProvider";
 import { BrandingSettings } from "@/components/admin/BrandingSettings";
 import { api, getStoredUser } from "@/lib/api";
@@ -810,49 +810,38 @@ export default function AdminPanelPage() {
 
           {tab === "aprovisionamiento" && (
             <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-4">
-              <h2 className="text-lg font-bold text-slate-900">Trabajos de Aprovisionamiento (VPS 2)</h2>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-lg font-bold text-slate-900">Trabajos de Aprovisionamiento (VPS 2)</h2>
+                  <p className="text-xs text-slate-500">
+                    Pasos como propagación DNS e emisión SSL pueden tardar entre 1 y 5 minutos.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => loadAdminData()}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  Actualizar
+                </button>
+              </div>
               {jobs.length === 0 ? (
                 <p className="text-sm text-slate-500">No hay trabajos de aprovisionamiento en cola.</p>
               ) : (
                 <div className="space-y-4">
-                  {jobs.map((job) => (
-                    <div key={job.id} className="rounded-xl border border-slate-200 p-4 space-y-3">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="font-mono text-xs font-bold">
-                          Job {job.id.slice(0, 8)} • Estado: {job.status} • Intentos: {job.attempts}
-                        </span>
-                        {job.status !== "COMPLETED" && (
-                          <button
-                            type="button"
-                            onClick={() => handleRunProvisioningJob(job.id)}
-                            className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
-                          >
-                            <Play className="h-3.5 w-3.5" />
-                            Ejecutar / Reintentar
-                          </button>
-                        )}
-                      </div>
-                      {job.error_summary && (
-                        <p className="text-xs text-rose-700">{job.error_summary}</p>
-                      )}
-                      <div className="flex flex-wrap gap-1.5">
-                        {job.steps.map((s) => (
-                          <span
-                            key={s.id}
-                            className={`rounded-md px-2 py-0.5 text-[11px] font-medium ${
-                              s.status === "COMPLETED"
-                                ? "bg-emerald-50 text-emerald-700"
-                                : s.status === "FAILED"
-                                  ? "bg-rose-50 text-rose-700"
-                                  : "bg-slate-100 text-slate-600"
-                            }`}
-                          >
-                            {s.step_order}. {s.step_name} ({s.status})
-                          </span>
-                        ))}
-                      </div>
-                    </div>
-                  ))}
+                  {jobs.map((job) => {
+                    const ord = orders.find((o) => o.id === job.order_id);
+                    return (
+                      <ProvisioningProgressCard
+                        key={job.id}
+                        job={job}
+                        subdomainFqdn={ord?.subdomain_fqdn}
+                        isAdmin
+                        onRetry={handleRunProvisioningJob}
+                      />
+                    );
+                  })}
                 </div>
               )}
             </div>
