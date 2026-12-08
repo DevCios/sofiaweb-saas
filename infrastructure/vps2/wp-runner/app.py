@@ -310,9 +310,11 @@ def _link_tenant_shared_layout_as_root(
         check=False,
     )
     if proc.returncode != 0:
+        helper_lines = [line.strip() for line in proc.stderr.splitlines() if line.strip()]
+        helper_error = helper_lines[-1] if helper_lines else "el helper terminó sin explicar el error"
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"No se pudo enlazar el layout compartido: {proc.stderr.strip()[:250]}",
+            detail=f"No se pudo enlazar el layout compartido: {helper_error[:450]}",
         )
     try:
         result = json.loads(proc.stdout)

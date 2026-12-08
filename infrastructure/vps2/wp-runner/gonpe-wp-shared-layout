@@ -57,10 +57,15 @@ def normalize_channel_symlinks() -> None:
 def ensure_tenant_release_mount(domain: str) -> Path:
     source = RELEASES_ROOT.resolve(strict=True)
     tenant_home = Path("/home") / domain
-    if tenant_home.is_symlink() or tenant_home.resolve(strict=True).parent != Path("/home"):
+    home_root = Path("/home").resolve(strict=True)
+    if tenant_home.is_symlink():
         fail("tenant home must be a real directory directly under /home")
+    if not tenant_home.exists() or not tenant_home.is_dir():
+        fail(f"tenant home does not exist: {tenant_home}; verify the CyberPanel site was created")
+    tenant_home = tenant_home.resolve(strict=True)
+    if tenant_home.parent != home_root:
+        fail("tenant home must resolve directly under /home")
     target = tenant_home / ".gonpe-shared-releases"
-    target.parent.resolve(strict=True)
     if target.is_symlink():
         fail("tenant release mountpoint must not be a symlink")
     mounted = subprocess.run(["mountpoint", "-q", str(target)], check=False).returncode == 0
@@ -127,4 +132,8 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception as exc:
+        message = getattr(exc, "detail", None) or str(exc) or repr(exc)
+        fail(f"{type(exc).__name__}: {message}")
