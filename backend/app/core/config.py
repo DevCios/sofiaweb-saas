@@ -29,6 +29,10 @@ class Settings(BaseSettings):
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
     REFRESH_TOKEN_EXPIRE_DAYS: int = 7
 
+    # Dedicated, per-node credentials for long-running heartbeat agents.
+    HEARTBEAT_TOKEN_VPS1: str = ""
+    HEARTBEAT_TOKEN_VPS2: str = ""
+
     SUBDOMAIN_RESERVATION_TTL_MINUTES: int = 30
     ORDER_EXPIRES_MINUTES: int = 1440  # 24h aligned with PAY SOFIA default
 

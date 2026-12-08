@@ -1,11 +1,13 @@
+import hmac
 from datetime import timedelta
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_client_ip, require_roles
+from app.core.config import settings
 from app.core.enums import ServiceStatus, UserRole
 from app.db.base import utc_now
 from app.db.session import get_db
@@ -371,6 +373,37 @@ async def admin_server_heartbeat(
     payload: ServerHeartbeatRequest,
     admin: User = Depends(require_roles(UserRole.SUPER_ADMIN, UserRole.ADMIN)),
     db: AsyncSession = Depends(get_db),
+) -> ServerOut:
+    return await _update_server_heartbeat(server_code, payload, db, admin)
+
+
+@router.post("/servers/{server_code}/heartbeat/agent", response_model=ServerOut)
+async def server_agent_heartbeat(
+    server_code: str,
+    payload: ServerHeartbeatRequest,
+    heartbeat_token: str | None = Header(default=None, alias="X-GONPE-Heartbeat-Token"),
+    db: AsyncSession = Depends(get_db),
+) -> ServerOut:
+    expected_tokens = {
+        "VPS1_APP": settings.HEARTBEAT_TOKEN_VPS1.strip(),
+        "VPS2_HOSTING": settings.HEARTBEAT_TOKEN_VPS2.strip(),
+    }
+    expected_token = expected_tokens.get(server_code)
+    if not expected_token:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Heartbeat no configurado para este servidor.",
+        )
+    if not heartbeat_token or not hmac.compare_digest(heartbeat_token, expected_token):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Token de heartbeat inválido.")
+    return await _update_server_heartbeat(server_code, payload, db, None)
+
+
+async def _update_server_heartbeat(
+    server_code: str,
+    payload: ServerHeartbeatRequest,
+    db: AsyncSession,
+    admin: User | None,
 ) -> ServerOut:
     srv = (await db.execute(select(Server).where(Server.code == server_code))).scalar_one_or_none()
     if not srv:

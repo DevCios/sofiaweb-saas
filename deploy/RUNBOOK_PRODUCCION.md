@@ -180,10 +180,12 @@ Entregar al equipo de PAY SOFIA (fuera de repositorios públicos):
    python3 scripts/validate_production.py --platform-host gon.pe --mail-host mail.gon.pe
    ```
 2. Registrar `gon.pe` en **Google Postmaster Tools** y la IP de VPS 2 en **Microsoft SNDS**.
-3. Programar cron de backups cifrados y telemetría:
+3. Programar cron de backups cifrados y telemetría. Antes de instalar el agente, configura dos secretos independientes (`HEARTBEAT_TOKEN_VPS1` y `HEARTBEAT_TOKEN_VPS2`) en `infrastructure/vps1/.env` y recrea el backend en VPS 1. Copia el script a `/opt/gonpe/infrastructure/monitoring/heartbeat_agent.sh` en ambos VPS. Crea `/etc/gonpe/heartbeat.env` con permisos `600` y valores específicos por nodo: `SERVER_CODE`, `GONPE_API_URL=https://gon.pe/api/v1`, `GONPE_PUBLIC_IPV4` y el `GONPE_HEARTBEAT_TOKEN` correspondiente. En VPS 2, agrega `GONPE_MAIL_OUTBOUND_IPV4=172.233.217.253` solo si esa es la IP real de salida SMTP. El agente usa el endpoint dedicado de heartbeat y no un JWT de administrador. Ejecuta una vez manualmente y confirma `HEALTHY` en el panel antes de programar el cron.
+
+   Cron de backups cifrados y telemetría:
    - VPS 1: `0 3 * * * /opt/gonpe/infrastructure/backups/backup_vps1.sh`
    - VPS 2: `30 3 * * * /opt/gonpe/infrastructure/backups/backup_vps2.sh`
-   - Ambos VPS: `*/5 * * * * /opt/gonpe/infrastructure/monitoring/heartbeat_agent.sh`
+   - Ambos VPS (root, cargando antes las variables root-only de `/etc/gonpe/heartbeat.env`): `*/5 * * * * set -a; . /etc/gonpe/heartbeat.env; set +a; /opt/gonpe/infrastructure/monitoring/heartbeat_agent.sh`
 
 ---
 
