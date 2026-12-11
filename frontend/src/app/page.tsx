@@ -19,6 +19,7 @@ import {
 
 import { Navbar } from "@/components/Navbar";
 import { useBranding } from "@/components/BrandingProvider";
+import { OrderBreakdown } from "@/components/OrderBreakdown";
 import { api, getStoredUser, saveCheckoutDraft } from "@/lib/api";
 import type {
   DomainQuote,
@@ -143,7 +144,12 @@ export default function HomePage() {
 
   const handleContinueCheckout = () => {
     if (!selectedPlan || !siteName) return;
-    const base = { planId: selectedPlan.id, planName: selectedPlan.name, planPrice: selectedPlan.price_pen };
+    const base = {
+      planId: selectedPlan.id,
+      planName: selectedPlan.name,
+      planPrice: selectedPlan.price_pen,
+      planBillingCycle: selectedPlan.billing_cycle,
+    };
     if (mode === "GONPE_SUBDOMAIN" && reservation) {
       saveCheckoutDraft({
         ...base,
@@ -321,16 +327,7 @@ export default function HomePage() {
                         </p>
                       </div>
                     </div>
-                    {domainQuote.available && selectedPlan && (
-                      <button
-                        type="button"
-                        onClick={handleContinueCheckout}
-                        className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700 transition shrink-0"
-                      >
-                        Continuar con {selectedPlan.name}
-                        <ArrowRight className="h-3.5 w-3.5" />
-                      </button>
-                    )}
+
                   </div>
                 )}
               </>
@@ -372,16 +369,7 @@ export default function HomePage() {
                       <CheckCircle2 className="h-5 w-5 text-indigo-600 shrink-0" />
                       <p className="font-semibold">Tu sitio estará en {ownDomain}</p>
                     </div>
-                    {selectedPlan && (
-                      <button
-                        type="button"
-                        onClick={handleContinueCheckout}
-                        className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700 transition shrink-0"
-                      >
-                        Continuar con {selectedPlan.name}
-                        <ArrowRight className="h-3.5 w-3.5" />
-                      </button>
-                    )}
+
                   </div>
                 )}
               </>
@@ -449,15 +437,65 @@ export default function HomePage() {
                     </p>
                   </div>
                 </div>
+              </div>
+            )}
+
+            {siteName && (
+              <div className="mt-5 rounded-xl border border-slate-200 bg-slate-50 p-4 text-left">
+                <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                  Elige tu plan
+                </p>
+                {plans.length === 0 ? (
+                  <p className="mt-2 text-sm text-slate-500">Cargando planes...</p>
+                ) : (
+                  <div role="radiogroup" aria-label="Plan" className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                    {plans.map((plan) => {
+                      const active = selectedPlan?.id === plan.id;
+                      return (
+                        <button
+                          key={plan.id}
+                          type="button"
+                          role="radio"
+                          aria-checked={active}
+                          onClick={() => setSelectedPlan(plan)}
+                          className={`rounded-lg border px-3 py-2 text-left transition ${
+                            active
+                              ? "border-indigo-600 bg-white ring-2 ring-indigo-600/15"
+                              : "border-slate-200 bg-white hover:border-slate-300"
+                          }`}
+                        >
+                          <span className="block text-sm font-semibold text-slate-900">{plan.name}</span>
+                          <span className="block text-xs text-slate-500">
+                            S/ {plan.price_pen}
+                            {plan.billing_cycle === "MONTHLY" ? "/mes" : ""}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
                 {selectedPlan && (
-                  <button
-                    type="button"
-                    onClick={handleContinueCheckout}
-                    className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700 transition shrink-0"
-                  >
-                    Continuar con {selectedPlan.name}
-                    <ArrowRight className="h-3.5 w-3.5" />
-                  </button>
+                  <>
+                    <div className="mt-4">
+                      <OrderBreakdown
+                        planName={selectedPlan.name}
+                        planPrice={selectedPlan.price_pen}
+                        billingCycle={selectedPlan.billing_cycle}
+                        mode={mode}
+                        siteName={siteName}
+                        domainPrice={domainQuote?.price_pen ?? undefined}
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleContinueCheckout}
+                      className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-5 py-3 text-sm font-semibold text-white hover:bg-indigo-700 transition"
+                    >
+                      Continuar al pago
+                      <ArrowRight className="h-4 w-4" />
+                    </button>
+                  </>
                 )}
               </div>
             )}

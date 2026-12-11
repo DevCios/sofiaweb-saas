@@ -161,6 +161,7 @@ export interface CheckoutDraft {
   planId: string;
   planName: string;
   planPrice: string;
+  planBillingCycle?: BillingCycle;
   /** Missing in drafts saved before the 3 modes existed: treat as GONPE_SUBDOMAIN. */
   domainMode?: SiteDomainMode;
   /** gon.pe subdomain reservation (GONPE_SUBDOMAIN only). */

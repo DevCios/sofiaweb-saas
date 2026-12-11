@@ -13,6 +13,7 @@ import {
   toDomainContact,
 } from "@/components/DomainContactFields";
 import { Navbar } from "@/components/Navbar";
+import { OrderBreakdown } from "@/components/OrderBreakdown";
 import { api, clearCheckoutDraft, getCheckoutDraft, getStoredUser } from "@/lib/api";
 import type { CheckoutDraft, CreateOrderPayload, Order, SiteDomainMode } from "@/types/api";
 
@@ -21,10 +22,6 @@ const SITE_LABEL: Record<SiteDomainMode, string> = {
   REGISTER_DOMAIN: "Dominio nuevo (1 año)",
   EXTERNAL_DOMAIN: "Tu dominio",
 };
-
-function money(value: number): string {
-  return value.toFixed(2);
-}
 
 export default function CheckoutPage() {
   const router = useRouter();
@@ -51,8 +48,6 @@ export default function CheckoutPage() {
   }, [router]);
 
   const mode: SiteDomainMode = draft?.domainMode ?? "GONPE_SUBDOMAIN";
-  const planPrice = Number(draft?.planPrice ?? 0);
-  const domainPrice = mode === "REGISTER_DOMAIN" ? Number(draft?.domainPricePen ?? 0) : 0;
 
   const handleCreateOrder = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -209,30 +204,15 @@ export default function CheckoutPage() {
 
               {errorBox}
 
-              <div className="mt-6 rounded-xl border border-slate-200 bg-slate-50 p-5 space-y-3 text-sm">
-                <div className="flex justify-between">
-                  <span className="text-slate-500">Plan seleccionado</span>
-                  <span className="font-semibold text-slate-900">
-                    {draft.planName} · S/ {draft.planPrice}/mes
-                  </span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-500">{SITE_LABEL[mode]}</span>
-                  <span className="font-mono font-semibold text-indigo-700">
-                    {draft.subdomainFqdn}
-                    {mode === "REGISTER_DOMAIN" && (
-                      <span className="ml-2 font-sans text-slate-900">S/ {draft.domainPricePen}</span>
-                    )}
-                  </span>
-                </div>
-                <div className="border-t border-slate-200 pt-3 flex justify-between text-base">
-                  <span className="font-bold text-slate-900">
-                    {mode === "REGISTER_DOMAIN" ? "Total hoy" : "Total mensual"}
-                  </span>
-                  <span className="font-extrabold text-indigo-600">
-                    S/ {money(planPrice + domainPrice)} PEN
-                  </span>
-                </div>
+              <div className="mt-6 rounded-xl border border-slate-200 bg-slate-50 p-5">
+                <OrderBreakdown
+                  planName={draft.planName}
+                  planPrice={draft.planPrice}
+                  billingCycle={draft.planBillingCycle}
+                  mode={mode}
+                  siteName={draft.subdomainFqdn}
+                  domainPrice={draft.domainPricePen}
+                />
               </div>
 
               {mode === "EXTERNAL_DOMAIN" && (
