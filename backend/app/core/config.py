@@ -51,6 +51,15 @@ class Settings(BaseSettings):
     RATE_LIMIT_ENABLED: bool = True
     RATE_LIMIT_AUTH_PER_MINUTE: int = 30
     RATE_LIMIT_SUBDOMAIN_PER_MINUTE: int = 60
+    RATE_LIMIT_DOMAIN_PER_MINUTE: int = 20
+
+    # Domain sales through Namecheap. Sales stay disabled until the USD->PEN
+    # rate is set (PEN charged = sale price in USD x rate).
+    DOMAIN_USD_TO_PEN_RATE: str = ""
+    # TLDs offered; avoid ones that need Namecheap "extended attributes"
+    # (.us, .eu, .ca, .uk, .au, .es, .de, .fr...).
+    DOMAIN_ALLOWED_TLDS: str = "com,net,org,info,store,online,site"
+    DOMAIN_MAX_REGISTRATION_ATTEMPTS: int = 5
 
     TURNSTILE_SECRET_KEY: str = ""
     TURNSTILE_EXPECTED_ACTION: str = "register"
@@ -58,6 +67,10 @@ class Settings(BaseSettings):
 
     # Set true in production VPS 1 so confirming the wizard dispatches Celery immediately
     CELERY_AUTO_DISPATCH: bool = False
+
+    @property
+    def domain_allowed_tlds(self) -> set[str]:
+        return {t.strip().lower().lstrip(".") for t in self.DOMAIN_ALLOWED_TLDS.split(",") if t.strip()}
 
     @property
     def cors_origins_list(self) -> List[str]:

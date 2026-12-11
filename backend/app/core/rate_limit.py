@@ -54,6 +54,9 @@ class SecurityAndRateLimitMiddleware(BaseHTTPMiddleware):
             elif path in ("/api/v1/subdomains/check", "/api/v1/subdomains/reserve"):
                 limit = settings.RATE_LIMIT_SUBDOMAIN_PER_MINUTE
                 bucket_prefix = "subdomain"
+            elif path in ("/api/v1/domains/check", "/api/v1/domains/orders"):
+                limit = settings.RATE_LIMIT_DOMAIN_PER_MINUTE
+                bucket_prefix = "domain"
 
             if limit is not None:
                 allowed, retry_after = rate_limiter.check_and_record(

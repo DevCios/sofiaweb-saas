@@ -16,7 +16,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from app.core.enums import OrderStatus, SubscriptionStatus
+from app.core.enums import OrderStatus, OrderType, SubscriptionStatus
 from app.db.base import Base, SoftDeleteMixin, TimestampMixin, UUIDPrimaryKeyMixin
 
 
@@ -24,6 +24,13 @@ class Order(UUIDPrimaryKeyMixin, TimestampMixin, SoftDeleteMixin, Base):
     __tablename__ = "orders"
 
     order_ref: Mapped[str] = mapped_column(String(64), unique=True, index=True, nullable=False)
+    order_type: Mapped[OrderType] = mapped_column(
+        SAEnum(OrderType, name="order_type", native_enum=False),
+        default=OrderType.PLAN,
+        server_default=OrderType.PLAN.value,
+        nullable=False,
+        index=True,
+    )
     customer_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True),
         ForeignKey("customers.id", ondelete="RESTRICT"),
@@ -68,10 +75,11 @@ class OrderItem(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         nullable=False,
         index=True,
     )
-    plan_id: Mapped[uuid.UUID] = mapped_column(
+    # Null for items that are not plans (e.g. a domain registration).
+    plan_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid(as_uuid=True),
         ForeignKey("plans.id", ondelete="RESTRICT"),
-        nullable=False,
+        nullable=True,
         index=True,
     )
     plan_code: Mapped[str] = mapped_column(String(40), nullable=False)

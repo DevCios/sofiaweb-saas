@@ -39,6 +39,21 @@ class OrderStatus(str, Enum):
     REFUNDED = "REFUNDED"
 
 
+class OrderType(str, Enum):
+    PLAN = "PLAN"
+    DOMAIN = "DOMAIN"
+
+
+class DomainStatus(str, Enum):
+    PENDING_PAYMENT = "PENDING_PAYMENT"
+    PAID = "PAID"  # paid, waiting for the registration worker
+    REGISTERING = "REGISTERING"  # sent to Namecheap; confirm with getInfo before retrying
+    ACTIVE = "ACTIVE"
+    FAILED = "FAILED"  # needs admin review / refund
+    CANCELLED = "CANCELLED"
+    EXPIRED = "EXPIRED"
+
+
 class SubscriptionStatus(str, Enum):
     PENDING = "PENDING"
     ACTIVE = "ACTIVE"
@@ -124,7 +139,8 @@ class WpRolloutStatus(str, Enum):
 ORDER_ALLOWED_TRANSITIONS: dict[OrderStatus, set[OrderStatus]] = {
     OrderStatus.DRAFT: {OrderStatus.PENDING_PAYMENT, OrderStatus.CANCELLED},
     OrderStatus.PENDING_PAYMENT: {OrderStatus.PAID, OrderStatus.CANCELLED},
-    OrderStatus.PAID: {OrderStatus.CONFIGURING, OrderStatus.REFUNDED},
+    # PAID -> PROVISIONING is used by domain orders, which have no wizard step.
+    OrderStatus.PAID: {OrderStatus.CONFIGURING, OrderStatus.PROVISIONING, OrderStatus.REFUNDED},
     OrderStatus.CONFIGURING: {OrderStatus.PROVISIONING, OrderStatus.REFUNDED},
     OrderStatus.PROVISIONING: {OrderStatus.ACTIVE, OrderStatus.PROVISIONING_FAILED},
     OrderStatus.PROVISIONING_FAILED: {OrderStatus.PROVISIONING, OrderStatus.REFUNDED},

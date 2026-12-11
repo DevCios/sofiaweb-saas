@@ -13,6 +13,7 @@ from sqlalchemy.orm import selectinload
 from app.core.enums import (
     ORDER_ALLOWED_TRANSITIONS,
     OrderStatus,
+    OrderType,
     ReservationStatus,
     SubdomainStatus,
     SubscriptionStatus,
@@ -41,6 +42,7 @@ from app.models.order import Order, Payment, PaymentTransaction, Subscription
 from app.models.subdomain import Subdomain, SubdomainReservation
 from app.models.user import Customer, User
 from app.modules.audit.service import record_audit
+from app.modules.domains.service import mark_domain_cancelled, mark_domain_paid
 
 
 def verify_pay_sofia_signature(
@@ -202,11 +204,14 @@ async def _apply_verified_payment_state(
     # 1. APPROVED -> confirm commercial order as PAID & convert subdomain reservation
     if remote.status == PaySofiaOrderStatus.APPROVED:
         # Money can arrive after the order was cancelled or the name went to someone else.
+        is_domain_order = order.order_type == OrderType.DOMAIN
         refund_reason: str | None = None
         if order.status == OrderStatus.CANCELLED:
             refund_reason = "order_cancelled"
-        elif order.status == OrderStatus.PENDING_PAYMENT and await _subdomain_taken_by_other(
-            db, order
+        elif (
+            not is_domain_order
+            and order.status == OrderStatus.PENDING_PAYMENT
+            and await _subdomain_taken_by_other(db, order)
         ):
             refund_reason = "subdomain_taken"
             order.status = OrderStatus.CANCELLED
@@ -228,7 +233,14 @@ async def _apply_verified_payment_state(
                 },
             )
 
-        if order.status == OrderStatus.PENDING_PAYMENT:
+        if order.status == OrderStatus.PENDING_PAYMENT and is_domain_order:
+            # Domain orders have no subdomain or subscription: the registration
+            # worker picks the PAID domain up and registers it at Namecheap.
+            order.status = OrderStatus.PAID
+            order.paid_at = now
+            await mark_domain_paid(db, order)
+
+        elif order.status == OrderStatus.PENDING_PAYMENT:
             order.status = OrderStatus.PAID
             order.paid_at = now
 
@@ -314,11 +326,16 @@ async def _apply_verified_payment_state(
             if reservation:
                 reservation.status = ReservationStatus.RELEASED
                 reservation.released_at = now
+            if order.order_type == OrderType.DOMAIN:
+                await mark_domain_cancelled(db, order)
 
     # 3. REFUNDED (full refund approved) -> mark order REFUNDED, NEVER auto-delete customer data
     elif remote.status == PaySofiaOrderStatus.REFUNDED:
         if OrderStatus.REFUNDED in ORDER_ALLOWED_TRANSITIONS.get(order.status, set()):
             order.status = OrderStatus.REFUNDED
+            if order.order_type == OrderType.DOMAIN:
+                # A paid domain not yet sent to Namecheap must not be registered.
+                await mark_domain_cancelled(db, order)
 
     # 4. DISPUTED -> audit alert, preserve data
     elif remote.status == PaySofiaOrderStatus.DISPUTED:
@@ -766,6 +783,8 @@ async def cancel_order_with_pay_sofia(
         if reservation:
             reservation.status = ReservationStatus.RELEASED
             reservation.released_at = now
+        if order.order_type == OrderType.DOMAIN:
+            await mark_domain_cancelled(db, order)
 
     await db.commit()
     refreshed_order = (

@@ -63,6 +63,13 @@ def commission_rate_for(cost_usd: Decimal | int | str | float) -> Decimal:
     raise AssertionError("COMMISSION_TIERS debe terminar en un tramo sin límite.")
 
 
+def usd_to_pen(amount_usd: Decimal, rate: Decimal) -> Decimal:
+    """Convierte USD a soles con el tipo de cambio dado, redondeado a céntimos."""
+    if rate <= 0:
+        raise ValueError("El tipo de cambio debe ser mayor que cero.")
+    return (amount_usd * rate).quantize(CENT, rounding=ROUND_HALF_UP)
+
+
 def calculate_domain_price(cost_usd: Decimal | int | str | float) -> DomainPrice:
     """Calcula el precio de venta en USD aplicando la comisión del tramo."""
     cost = _to_decimal(cost_usd)

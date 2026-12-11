@@ -104,7 +104,7 @@ export interface MySubdomainsResponse {
 
 export interface OrderItem {
   id: string;
-  plan_id: string;
+  plan_id: string | null;
   plan_code: string;
   plan_name: string;
   service_type: string;
@@ -114,9 +114,12 @@ export interface OrderItem {
   plan_snapshot: Record<string, unknown>;
 }
 
+export type OrderType = "PLAN" | "DOMAIN";
+
 export interface Order {
   id: string;
   order_ref: string;
+  order_type: OrderType;
   customer_id: string;
   subdomain_fqdn: string;
   status: OrderStatus;

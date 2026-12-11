@@ -375,7 +375,8 @@ export default function ClientDashboardPage() {
                                 </button>
                               </div>
                             )}
-                            {(ord.status === "PAID" || ord.status === "CONFIGURING") && (
+                            {ord.order_type !== "DOMAIN" &&
+                              (ord.status === "PAID" || ord.status === "CONFIGURING") && (
                               <Link
                                 href={`/wizard/${ord.id}`}
                                 className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"

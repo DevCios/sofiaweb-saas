@@ -1,5 +1,6 @@
 from app.models.operations import AuditLog, Backup, ProvisioningJob, ProvisioningJobStep
 from app.models.branding import PlatformBranding
+from app.models.domain import Domain
 from app.models.order import (
     Order,
     OrderItem,
@@ -37,6 +38,7 @@ __all__ = [
     "PaymentTransaction",
     "Subscription",
     "WizardConfiguration",
+    "Domain",
     "Server",
     "HostingService",
     "EmailService",

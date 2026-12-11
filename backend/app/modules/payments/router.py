@@ -12,7 +12,7 @@ from app.api.deps import (
     get_current_user,
     require_roles,
 )
-from app.core.enums import OrderStatus, UserRole
+from app.core.enums import OrderStatus, OrderType, UserRole
 from app.db.session import get_db
 from app.integrations.pay_sofia import (
     PaySofiaClient,
@@ -46,7 +46,7 @@ def get_pay_sofia_client() -> PaySofiaClient:
 
 
 def _build_order_payment_status(order: Order, payment: Payment | None) -> OrderPaymentStatusOut:
-    wizard_enabled = order.status in {
+    wizard_enabled = order.order_type == OrderType.PLAN and order.status in {
         OrderStatus.PAID,
         OrderStatus.CONFIGURING,
     }

@@ -6,6 +6,7 @@ from app.core.config import settings
 from app.core.rate_limit import SecurityAndRateLimitMiddleware
 from app.modules.auth.router import router as auth_router
 from app.modules.customers.router import router as customers_router
+from app.modules.domains.router import router as domains_router
 from app.modules.operations.router import router as operations_router
 from app.modules.orders.router import router as orders_router
 from app.modules.payments.router import router as payments_router
@@ -49,6 +50,7 @@ def create_app() -> FastAPI:
     app.include_router(customers_router, prefix=prefix)
     app.include_router(plans_router, prefix=prefix)
     app.include_router(subdomains_router, prefix=prefix)
+    app.include_router(domains_router, prefix=prefix)
     app.include_router(orders_router, prefix=prefix)
     app.include_router(payments_router, prefix=prefix)
     app.include_router(wizard_router, prefix=prefix)

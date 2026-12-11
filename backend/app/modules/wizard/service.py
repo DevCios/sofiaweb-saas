@@ -7,7 +7,7 @@ from sqlalchemy.orm import selectinload
 
 from app.core.config import settings
 from app.core.crypto import decrypt_secret_payload, encrypt_secret_payload
-from app.core.enums import OrderStatus, ProvisioningJobStatus
+from app.core.enums import OrderStatus, OrderType, ProvisioningJobStatus
 from app.db.base import utc_now
 from app.models.operations import ProvisioningJob, ProvisioningJobStep
 from app.models.order import Order, WizardConfiguration
@@ -81,6 +81,11 @@ async def _load_customer_order(
 
 
 def _assert_wizard_accessible(order: Order, *, allow_post_confirm_read: bool = False) -> None:
+    if order.order_type != OrderType.PLAN:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Este pedido no tiene wizard de configuración.",
+        )
     allowed = {OrderStatus.PAID, OrderStatus.CONFIGURING}
     if allow_post_confirm_read:
         allowed |= {

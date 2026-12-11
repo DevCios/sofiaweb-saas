@@ -10,6 +10,7 @@ celery_app = Celery(
         "workers.tasks.payments",
         "workers.tasks.provisioning",
         "workers.tasks.operations",
+        "workers.tasks.domains",
     ],
 )
 
@@ -26,6 +27,11 @@ celery_app.conf.update(
         "sync-pending-pay-sofia-orders": {
             "task": "workers.tasks.payments.sync_pending_pay_sofia_orders",
             "schedule": 180.0,  # every 3 minutes
+        },
+        # Registers domains at Namecheap once PAY SOFIA confirmed the payment
+        "register-paid-domains": {
+            "task": "workers.tasks.domains.register_paid_domains",
+            "schedule": 120.0,  # every 2 minutes
         },
         "expire-stale-subdomain-reservations": {
             "task": "workers.tasks.payments.expire_stale_subdomain_reservations",

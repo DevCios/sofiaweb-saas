@@ -4,7 +4,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.core.enums import OrderStatus
+from app.core.enums import OrderStatus, OrderType
 
 
 class OrderCreateRequest(BaseModel):
@@ -19,7 +19,7 @@ class OrderItemOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: UUID
-    plan_id: UUID
+    plan_id: UUID | None
     plan_code: str
     plan_name: str
     service_type: str
@@ -34,6 +34,7 @@ class OrderOut(BaseModel):
 
     id: UUID
     order_ref: str
+    order_type: OrderType
     customer_id: UUID
     subdomain_fqdn: str
     status: OrderStatus
