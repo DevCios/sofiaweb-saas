@@ -30,11 +30,11 @@ git -C "${REPO_DIR}" pull --ff-only origin "${BRANCH}"
 
 compose=(sudo docker compose --parallel 1 --project-name "${PROJECT}" --env-file "${ENV_FILE}" -f "${INFRA_DIR}/docker-compose.yml")
 
-echo "Construyendo backend, worker y frontend..."
-"${compose[@]}" build backend celery_worker frontend
+echo "Construyendo backend, worker, beat y frontend..."
+"${compose[@]}" build backend celery_worker celery_beat frontend
 
-echo "Recreando backend y worker con el código actualizado..."
-"${compose[@]}" up -d backend celery_worker
+echo "Recreando backend, worker y beat con el código actualizado..."
+"${compose[@]}" up -d backend celery_worker celery_beat
 sudo docker exec gonpe_backend alembic upgrade head
 
 echo "Publicando frontend..."
@@ -47,7 +47,7 @@ sudo docker exec gonpe_nginx nginx -t
 sudo docker exec gonpe_nginx nginx -s reload
 
 echo "Estado de los servicios:"
-"${compose[@]}" ps backend celery_worker frontend nginx
+"${compose[@]}" ps backend celery_worker celery_beat frontend nginx
 echo "Salud pública:"
 curl -fsS --max-time 15 https://gon.pe/health
 echo
