@@ -112,10 +112,37 @@ export function clearCheckoutDraft(): void {
   localStorage.removeItem(CHECKOUT_DRAFT_KEY);
 }
 
+// One refresh at a time, shared by requests that hit 401 together.
+let refreshInFlight: Promise<boolean> | null = null;
+
+/** Swap the refresh token for a new access token (the access token lives 30 minutes). */
+function refreshSession(): Promise<boolean> {
+  if (typeof window === "undefined") return Promise.resolve(false);
+  const refreshToken = localStorage.getItem(REFRESH_TOKEN_KEY);
+  if (!refreshToken) return Promise.resolve(false);
+  refreshInFlight ??= fetch(`${API_BASE}/auth/refresh`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ refresh_token: refreshToken }),
+    cache: "no-store",
+  })
+    .then(async (res) => {
+      if (!res.ok) return false;
+      saveSession((await res.json()) as TokenResponse);
+      return true;
+    })
+    .catch(() => false)
+    .finally(() => {
+      refreshInFlight = null;
+    });
+  return refreshInFlight;
+}
+
 async function apiRequest<T>(
   path: string,
   options: RequestInit = {},
-  auth = false
+  auth = false,
+  retried = false
 ): Promise<T> {
   const headers: Record<string, string> = { ...(options.headers as Record<string, string> | undefined) };
   if (!(typeof FormData !== "undefined" && options.body instanceof FormData)) {
@@ -134,6 +161,18 @@ async function apiRequest<T>(
     headers,
     cache: "no-store",
   });
+
+  if (res.status === 401 && auth && getAccessToken()) {
+    if (!retried && (await refreshSession())) {
+      return apiRequest<T>(path, options, auth, true);
+    }
+    // Session is over: go to login; checkout/domain drafts stay saved for the way back.
+    clearSession();
+    if (typeof window !== "undefined" && !window.location.pathname.startsWith("/login")) {
+      window.location.href = "/login";
+    }
+    throw new Error("Tu sesión expiró. Inicia sesión de nuevo.");
+  }
 
   if (!res.ok) {
     let message = `Error ${res.status}`;
