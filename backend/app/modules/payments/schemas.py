@@ -4,7 +4,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.core.enums import OrderStatus
+from app.core.enums import OrderStatus, OrderType
 from app.integrations.pay_sofia.schemas import (
     DECIMAL_AMOUNT_PATTERN,
     PaySofiaRefundStatus,
@@ -52,6 +52,7 @@ class PaymentOut(BaseModel):
 class OrderPaymentStatusOut(BaseModel):
     order_id: UUID
     order_ref: str
+    order_type: OrderType = OrderType.PLAN
     order_status: OrderStatus
     subdomain_fqdn: str
     wizard_enabled: bool

@@ -50,6 +50,9 @@ export function Navbar() {
           <Link href="/#subdominio" className="hover:text-indigo-600 transition">
             Subdominio .gon.pe
           </Link>
+          <Link href="/dominios" className="hover:text-indigo-600 transition">
+            Dominios
+          </Link>
           <Link href="/#como-funciona" className="hover:text-indigo-600 transition">
             Cómo funciona
           </Link>

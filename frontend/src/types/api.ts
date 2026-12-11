@@ -206,11 +206,61 @@ export interface Payment {
 export interface OrderPaymentStatus {
   order_id: string;
   order_ref: string;
+  order_type: OrderType;
   order_status: OrderStatus;
   subdomain_fqdn: string;
   wizard_enabled: boolean;
   can_retry: boolean;
   payment: Payment | null;
+}
+
+export type DomainStatus =
+  | "PENDING_PAYMENT"
+  | "PAID"
+  | "REGISTERING"
+  | "ACTIVE"
+  | "FAILED"
+  | "CANCELLED"
+  | "EXPIRED";
+
+export interface DomainQuote {
+  domain: string;
+  available: boolean;
+  years: number;
+  currency: string;
+  price_pen: string | null;
+  reason: string | null;
+}
+
+export interface DomainContact {
+  first_name: string;
+  last_name: string;
+  organization?: string;
+  address1: string;
+  address2?: string;
+  city: string;
+  state_province: string;
+  postal_code: string;
+  country: string;
+  phone: string;
+  email: string;
+}
+
+export interface CustomerDomain {
+  id: string;
+  domain_name: string;
+  status: DomainStatus;
+  years: number;
+  price_pen: string;
+  order_id: string;
+  registered_at: string | null;
+  expires_at: string | null;
+  created_at: string;
+}
+
+export interface DomainOrderResponse {
+  order: Order;
+  domain: CustomerDomain;
 }
 
 export interface AdminRefundResponse {

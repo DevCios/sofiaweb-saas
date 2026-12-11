@@ -127,6 +127,19 @@ function PaymentResultContent() {
                   </p>
                 </div>
               </div>
+            ) : providerStatus === "approved" && statusData.order_type === "DOMAIN" ? (
+              <div className="flex items-start gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-4">
+                <CheckCircle2 className="h-6 w-6 text-emerald-600 shrink-0 mt-0.5" />
+                <div>
+                  <h1 className="text-lg font-bold text-emerald-950">¡Pago aprobado!</h1>
+                  <p className="mt-1 text-sm text-emerald-800">
+                    Estamos registrando tu dominio{" "}
+                    <strong className="font-mono">{statusData.subdomain_fqdn}</strong> a tu nombre.
+                    En unos minutos aparecerá como activo en Mi Panel → Mis dominios. Revisa tu
+                    correo: el registrador puede pedirte verificar los datos del titular.
+                  </p>
+                </div>
+              </div>
             ) : providerStatus === "pending" ? (
               <div className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4">
                 <Clock className="h-6 w-6 text-amber-600 shrink-0 mt-0.5" />

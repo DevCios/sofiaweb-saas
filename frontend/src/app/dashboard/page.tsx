@@ -10,6 +10,7 @@ import {
   HelpCircle,
   Home,
   Layers,
+  Link2,
   Mail,
   Receipt,
   RefreshCw,
@@ -23,7 +24,9 @@ import { Navbar } from "@/components/Navbar";
 import { ProvisioningProgressCard } from "@/components/ProvisioningProgressCard";
 import { api, getStoredUser } from "@/lib/api";
 import type {
+  CustomerDomain,
   CustomerServicesOverview,
+  DomainStatus,
   MySubdomainsResponse,
   Order,
   Payment,
@@ -35,6 +38,7 @@ type TabKey =
   | "servicios"
   | "web"
   | "correos"
+  | "dominios"
   | "subdominios"
   | "pedidos"
   | "pagos"
@@ -47,6 +51,7 @@ const MENU: { key: TabKey; label: string; icon: typeof Home }[] = [
   { key: "servicios", label: "Mis servicios", icon: Layers },
   { key: "web", label: "Mis páginas web", icon: Server },
   { key: "correos", label: "Mis correos", icon: Mail },
+  { key: "dominios", label: "Mis dominios", icon: Link2 },
   { key: "subdominios", label: "Mis subdominios", icon: Globe },
   { key: "pedidos", label: "Mis pedidos", icon: Receipt },
   { key: "pagos", label: "Pagos", icon: CreditCard },
@@ -55,6 +60,32 @@ const MENU: { key: TabKey; label: string; icon: typeof Home }[] = [
   { key: "soporte", label: "Soporte", icon: HelpCircle },
 ];
 
+const DOMAIN_STATUS: Record<DomainStatus, { label: string; className: string; hint: string }> = {
+  PENDING_PAYMENT: {
+    label: "Pendiente de pago",
+    className: "bg-amber-100 text-amber-800",
+    hint: "Completa el pago desde Mis pedidos.",
+  },
+  PAID: {
+    label: "Pagado",
+    className: "bg-indigo-100 text-indigo-800",
+    hint: "Pago confirmado; el registro empieza en unos minutos.",
+  },
+  REGISTERING: {
+    label: "Registrando",
+    className: "bg-indigo-100 text-indigo-800",
+    hint: "Estamos registrando tu dominio.",
+  },
+  ACTIVE: { label: "Activo", className: "bg-emerald-100 text-emerald-800", hint: "" },
+  FAILED: {
+    label: "Requiere atención",
+    className: "bg-rose-100 text-rose-800",
+    hint: "No se pudo registrar; soporte te contactará para la devolución.",
+  },
+  CANCELLED: { label: "Cancelado", className: "bg-slate-100 text-slate-600", hint: "" },
+  EXPIRED: { label: "Vencido", className: "bg-slate-100 text-slate-600", hint: "" },
+};
+
 export default function ClientDashboardPage() {
   const { branding } = useBranding();
   const router = useRouter();
@@ -62,6 +93,7 @@ export default function ClientDashboardPage() {
   const [user, setUser] = useState<UserOut | null>(null);
   const [orders, setOrders] = useState<Order[]>([]);
   const [payments, setPayments] = useState<Payment[]>([]);
+  const [domains, setDomains] = useState<CustomerDomain[]>([]);
   const [services, setServices] = useState<CustomerServicesOverview>({
     hosting_services: [],
     email_services: [],
@@ -85,7 +117,7 @@ export default function ClientDashboardPage() {
 
   const loadData = async () => {
     try {
-      const [me, myOrders, mySubs, myPays, mySvcs] = await Promise.all([
+      const [me, myOrders, mySubs, myPays, mySvcs, myDomains] = await Promise.all([
         api.me(),
         api.myOrders().catch(() => [] as Order[]),
         api.mySubdomains().catch(() => ({ subdomains: [], active_reservations: [] })),
@@ -95,8 +127,10 @@ export default function ClientDashboardPage() {
           email_services: [],
           provisioning_jobs: [],
         })),
+        api.myDomains().catch(() => [] as CustomerDomain[]),
       ]);
       setUser(me);
+      setDomains(myDomains);
       setOrders(myOrders);
       setSubData(mySubs);
       setPayments(myPays);
@@ -124,9 +158,10 @@ export default function ClientDashboardPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const hasActiveProvisioning = services.provisioning_jobs.some(
-    (j) => j.status === "QUEUED" || j.status === "RUNNING" || j.status === "RETRYING"
-  );
+  const hasActiveProvisioning =
+    services.provisioning_jobs.some(
+      (j) => j.status === "QUEUED" || j.status === "RUNNING" || j.status === "RETRYING"
+    ) || domains.some((d) => d.status === "PAID" || d.status === "REGISTERING");
 
   useEffect(() => {
     if (!hasActiveProvisioning) return;
@@ -324,7 +359,7 @@ export default function ClientDashboardPage() {
                     <thead className="border-b border-slate-200 text-xs uppercase text-slate-500">
                       <tr>
                         <th className="py-3 pr-4">Referencia</th>
-                        <th className="py-3 pr-4">Subdominio</th>
+                        <th className="py-3 pr-4">Dominio</th>
                         <th className="py-3 pr-4">Plan</th>
                         <th className="py-3 pr-4">Monto</th>
                         <th className="py-3 pr-4">Estado</th>
@@ -392,6 +427,51 @@ export default function ClientDashboardPage() {
                     </tbody>
                   </table>
                 </div>
+              )}
+            </div>
+          )}
+
+          {tab === "dominios" && (
+            <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+                <h2 className="text-lg font-bold text-slate-900">Mis dominios</h2>
+                <Link
+                  href="/dominios"
+                  className="rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 transition"
+                >
+                  + Comprar dominio
+                </Link>
+              </div>
+              {domains.length === 0 ? (
+                <p className="text-sm text-slate-500">
+                  Aún no tienes dominios propios. Busca uno y regístralo a tu nombre.
+                </p>
+              ) : (
+                <ul className="space-y-2">
+                  {domains.map((d) => {
+                    const st = DOMAIN_STATUS[d.status];
+                    return (
+                      <li
+                        key={d.id}
+                        className="flex flex-col gap-2 rounded-xl border border-slate-200 px-4 py-3 text-sm sm:flex-row sm:items-center sm:justify-between"
+                      >
+                        <div>
+                          <p className="font-mono font-semibold text-indigo-700">{d.domain_name}</p>
+                          <p className="text-xs text-slate-500">
+                            {d.expires_at
+                              ? `Vence el ${new Date(d.expires_at).toLocaleDateString("es-PE", { timeZone: "UTC" })}`
+                              : st.hint}
+                          </p>
+                        </div>
+                        <span
+                          className={`self-start rounded-full px-2.5 py-0.5 text-xs font-semibold sm:self-auto ${st.className}`}
+                        >
+                          {st.label}
+                        </span>
+                      </li>
+                    );
+                  })}
+                </ul>
               )}
             </div>
           )}

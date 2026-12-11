@@ -6,7 +6,7 @@ import { useState } from "react";
 import { Lock } from "lucide-react";
 
 import { BrandLogo } from "@/components/BrandLogo";
-import { api, getCheckoutDraft, saveSession } from "@/lib/api";
+import { api, getCheckoutDraft, getDomainDraft, saveSession } from "@/lib/api";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -30,6 +30,8 @@ export default function LoginPage() {
         router.push("/admin");
       } else if (getCheckoutDraft()) {
         router.push("/checkout");
+      } else if (getDomainDraft()) {
+        router.push(`/dominios?d=${encodeURIComponent(getDomainDraft() || "")}`);
       } else {
         router.push("/dashboard");
       }

@@ -7,7 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import { UserPlus } from "lucide-react";
 
 import { useBranding } from "@/components/BrandingProvider";
-import { api, getCheckoutDraft, saveSession } from "@/lib/api";
+import { api, getCheckoutDraft, getDomainDraft, saveSession } from "@/lib/api";
 
 type TurnstileOptions = {
   sitekey: string;
@@ -119,6 +119,8 @@ export default function RegisterPage() {
       saveSession(data);
       if (getCheckoutDraft()) {
         router.push("/checkout");
+      } else if (getDomainDraft()) {
+        router.push(`/dominios?d=${encodeURIComponent(getDomainDraft() || "")}`);
       } else {
         router.push("/dashboard");
       }

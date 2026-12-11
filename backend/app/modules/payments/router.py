@@ -58,6 +58,7 @@ def _build_order_payment_status(order: Order, payment: Payment | None) -> OrderP
     return OrderPaymentStatusOut(
         order_id=order.id,
         order_ref=order.order_ref,
+        order_type=order.order_type,
         order_status=order.status,
         subdomain_fqdn=order.subdomain_fqdn,
         wizard_enabled=wizard_enabled,

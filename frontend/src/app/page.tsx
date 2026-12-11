@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import {
@@ -241,6 +242,13 @@ export default function HomePage() {
               </div>
             )}
           </div>
+
+          <p className="mt-4 text-sm text-slate-600">
+            ¿Prefieres tu propio dominio (.com, .net, .store...)?{" "}
+            <Link href="/dominios" className="font-semibold text-indigo-600 hover:underline">
+              Busca y compra tu dominio
+            </Link>
+          </p>
         </div>
       </section>
 

@@ -7,7 +7,11 @@ import type {
   BackupItem,
   CheckoutDraft,
   CustomerServicesOverview,
+  CustomerDomain,
   CustomerSummary,
+  DomainContact,
+  DomainOrderResponse,
+  DomainQuote,
   MySubdomainsResponse,
   Order,
   OrderPaymentStatus,
@@ -81,6 +85,24 @@ export function getCheckoutDraft(): CheckoutDraft | null {
   } catch {
     return null;
   }
+}
+
+// Domain chosen before signing in, so login/register can send the user back.
+const DOMAIN_DRAFT_KEY = "gonpe_domain_draft";
+
+export function saveDomainDraft(domain: string): void {
+  if (typeof window === "undefined") return;
+  localStorage.setItem(DOMAIN_DRAFT_KEY, domain);
+}
+
+export function getDomainDraft(): string | null {
+  if (typeof window === "undefined") return null;
+  return localStorage.getItem(DOMAIN_DRAFT_KEY);
+}
+
+export function clearDomainDraft(): void {
+  if (typeof window === "undefined") return;
+  localStorage.removeItem(DOMAIN_DRAFT_KEY);
 }
 
 export function clearCheckoutDraft(): void {
@@ -198,6 +220,20 @@ export const api = {
       true
     ),
   mySubdomains: () => apiRequest<MySubdomainsResponse>("/subdomains/me", {}, true),
+
+  // Domains (Namecheap)
+  checkDomain: (domain: string) =>
+    apiRequest<DomainQuote>("/domains/check", {
+      method: "POST",
+      body: JSON.stringify({ domain }),
+    }),
+  orderDomain: (domain: string, contact: DomainContact) =>
+    apiRequest<DomainOrderResponse>(
+      "/domains/orders",
+      { method: "POST", body: JSON.stringify({ domain, contact }) },
+      true
+    ),
+  myDomains: () => apiRequest<CustomerDomain[]>("/domains/me", {}, true),
   createOrder: (payload: { plan_id: string; reservation_token: string; notes?: string }) =>
     apiRequest<Order>(
       "/orders",
