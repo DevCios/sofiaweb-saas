@@ -185,16 +185,16 @@ export default function HomePage() {
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 text-center">
           <div className="inline-flex items-center gap-2 rounded-full border border-indigo-200 bg-indigo-50 px-3.5 py-1 text-xs font-semibold text-indigo-700 mb-6">
             <Sparkles className="h-3.5 w-3.5" />
-            Aprovisionamiento automatizado bajo gon.pe
+            Web, correo y SSL configurados automáticamente
           </div>
           <h1 className="mx-auto max-w-4xl text-4xl font-extrabold tracking-tight text-slate-900 sm:text-5xl lg:text-6xl">
             Tu página web y correo empresarial{" "}
             <span className="text-indigo-600">en un solo lugar</span>
           </h1>
           <p className="mx-auto mt-5 max-w-2xl text-lg text-slate-600">
-            Elige tu plan, reserva tu subdominio propio bajo <strong>gon.pe</strong>, paga en
-            soles con seguridad y administra todo desde un único panel SaaS sin configuraciones
-            técnicas.
+            Elige tu plan y usa un dominio <strong>.gon.pe</strong>, compra uno nuevo o conecta el que
+            ya tienes. Paga en soles con seguridad y administra todo desde un solo panel, sin
+            configuraciones técnicas.
           </p>
 
           {/* Step 2: Subdomain Search & Temp Reservation */}
