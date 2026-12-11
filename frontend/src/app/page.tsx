@@ -192,9 +192,8 @@ export default function HomePage() {
             <span className="text-indigo-600">en un solo lugar</span>
           </h1>
           <p className="mx-auto mt-5 max-w-2xl text-lg text-slate-600">
-            Elige tu plan y usa un dominio <strong>.gon.pe</strong>, compra uno nuevo o conecta el que
-            ya tienes. Paga en soles con seguridad y administra todo desde un solo panel, sin
-            configuraciones técnicas.
+            Elige tu plan, contrata tus servicios y administra todo desde un solo lugar, fácil y
+            seguro.
           </p>
 
           {/* Step 2: Subdomain Search & Temp Reservation */}
