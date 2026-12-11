@@ -13,63 +13,18 @@ import {
   XCircle,
 } from "lucide-react";
 
+import {
+  type ContactForm,
+  DomainContactFields,
+  emptyContact,
+  nonEmpty,
+  toDomainContact,
+} from "@/components/DomainContactFields";
 import { Navbar } from "@/components/Navbar";
 import { api, clearDomainDraft, getStoredUser, saveDomainDraft } from "@/lib/api";
-import type { DomainContact, DomainOrderResponse, DomainQuote, UserOut } from "@/types/api";
-
-const COUNTRIES: { code: string; name: string; dial: string }[] = [
-  { code: "PE", name: "Perú", dial: "51" },
-  { code: "AR", name: "Argentina", dial: "54" },
-  { code: "BO", name: "Bolivia", dial: "591" },
-  { code: "CL", name: "Chile", dial: "56" },
-  { code: "CO", name: "Colombia", dial: "57" },
-  { code: "EC", name: "Ecuador", dial: "593" },
-  { code: "ES", name: "España", dial: "34" },
-  { code: "MX", name: "México", dial: "52" },
-  { code: "US", name: "Estados Unidos", dial: "1" },
-];
+import type { DomainOrderResponse, DomainQuote, UserOut } from "@/types/api";
 
 const EXTENSIONS = [".com", ".net", ".org", ".info", ".store", ".online", ".site"];
-
-type ContactForm = Omit<DomainContact, "phone"> & { phoneNumber: string };
-
-function emptyContact(user: UserOut | null): ContactForm {
-  const [first = "", ...rest] = (user?.full_name || "").trim().split(/\s+/);
-  return {
-    first_name: first,
-    last_name: rest.join(" "),
-    organization: user?.customer?.business_name || "",
-    address1: user?.customer?.address || "",
-    address2: "",
-    city: "",
-    state_province: "",
-    postal_code: "",
-    country: "PE",
-    phoneNumber: (user?.customer?.phone || "").replace(/\D/g, "").replace(/^51(?=9\d{8}$)/, ""),
-    email: user?.email || "",
-  };
-}
-
-const inputClass =
-  "mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-100";
-
-function Field({
-  label,
-  children,
-  hint,
-}: {
-  label: string;
-  children: React.ReactNode;
-  hint?: string;
-}) {
-  return (
-    <label className="block text-sm">
-      <span className="font-medium text-slate-700">{label}</span>
-      {children}
-      {hint && <span className="mt-1 block text-xs text-slate-500">{hint}</span>}
-    </label>
-  );
-}
 
 function DomainSearchContent() {
   const searchParams = useSearchParams();
@@ -130,8 +85,6 @@ function DomainSearchContent() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.id]);
 
-  const country = COUNTRIES.find((c) => c.code === contact.country) || COUNTRIES[0];
-
   const handleBuy = () => {
     if (!quote) return;
     if (!user) {
@@ -144,24 +97,11 @@ function DomainSearchContent() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!quote) return;
-    const digits = contact.phoneNumber.replace(/\D/g, "");
-    if (digits.length < 6) {
-      setError("Ingresa un número de teléfono válido.");
+    const payload = toDomainContact(contact);
+    if (typeof payload === "string") {
+      setError(payload);
       return;
     }
-    const payload: DomainContact = {
-      first_name: contact.first_name,
-      last_name: contact.last_name,
-      organization: contact.organization?.trim() || undefined,
-      address1: contact.address1,
-      address2: contact.address2?.trim() || undefined,
-      city: contact.city,
-      state_province: contact.state_province,
-      postal_code: contact.postal_code,
-      country: contact.country,
-      phone: `+${country.dial}.${digits}`,
-      email: contact.email,
-    };
     setSubmitting(true);
     setError(null);
     try {
@@ -191,9 +131,6 @@ function DomainSearchContent() {
       setPaying(false);
     }
   };
-
-  const set = (key: keyof ContactForm) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
-    setContact((prev) => ({ ...prev, [key]: e.target.value }));
 
   return (
     <main className="mx-auto w-full max-w-3xl px-4 py-12">
@@ -321,84 +258,7 @@ function DomainSearchContent() {
             </p>
           </div>
 
-          <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="Nombres">
-              <input required value={contact.first_name} onChange={set("first_name")} className={inputClass} />
-            </Field>
-            <Field label="Apellidos">
-              <input required value={contact.last_name} onChange={set("last_name")} className={inputClass} />
-            </Field>
-            <Field label="Empresa (opcional)">
-              <input value={contact.organization} onChange={set("organization")} className={inputClass} />
-            </Field>
-            <Field label="Correo electrónico" hint="Recibirás un correo para verificar al titular.">
-              <input
-                required
-                type="email"
-                value={contact.email}
-                onChange={set("email")}
-                className={inputClass}
-              />
-            </Field>
-            <Field label="Dirección">
-              <input
-                required
-                minLength={3}
-                value={contact.address1}
-                onChange={set("address1")}
-                placeholder="Av. Arequipa 123"
-                className={inputClass}
-              />
-            </Field>
-            <Field label="Referencia / Dpto. (opcional)">
-              <input value={contact.address2} onChange={set("address2")} className={inputClass} />
-            </Field>
-            <Field label="Ciudad">
-              <input required value={contact.city} onChange={set("city")} placeholder="Lima" className={inputClass} />
-            </Field>
-            <Field label="Departamento / Región">
-              <input
-                required
-                value={contact.state_province}
-                onChange={set("state_province")}
-                placeholder="Lima"
-                className={inputClass}
-              />
-            </Field>
-            <Field label="Código postal">
-              <input
-                required
-                value={contact.postal_code}
-                onChange={set("postal_code")}
-                placeholder="15001"
-                className={inputClass}
-              />
-            </Field>
-            <Field label="País">
-              <select value={contact.country} onChange={set("country")} className={inputClass}>
-                {COUNTRIES.map((c) => (
-                  <option key={c.code} value={c.code}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
-            </Field>
-            <Field label="Teléfono">
-              <div className="mt-1 flex">
-                <span className="inline-flex items-center rounded-l-xl border border-r-0 border-slate-300 bg-slate-50 px-3 text-sm text-slate-600">
-                  +{country.dial}
-                </span>
-                <input
-                  required
-                  inputMode="tel"
-                  value={contact.phoneNumber}
-                  onChange={set("phoneNumber")}
-                  placeholder="987654321"
-                  className="w-full rounded-r-xl border border-slate-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-100"
-                />
-              </div>
-            </Field>
-          </div>
+          <DomainContactFields value={contact} onChange={setContact} />
 
           <div className="flex items-center justify-between border-t border-slate-100 pt-4">
             <div>
@@ -465,12 +325,6 @@ function DomainSearchContent() {
       )}
     </main>
   );
-}
-
-function nonEmpty(form: ContactForm): Partial<ContactForm> {
-  return Object.fromEntries(
-    Object.entries(form).filter(([, v]) => typeof v === "string" && v.trim() !== "")
-  ) as Partial<ContactForm>;
 }
 
 export default function DominiosPage() {

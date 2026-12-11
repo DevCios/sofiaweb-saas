@@ -89,8 +89,9 @@ export interface SubdomainReservation {
 
 export interface SubdomainOut {
   id: string;
-  label: string;
+  label: string | null;
   fqdn: string;
+  domain_mode: SiteDomainMode;
   customer_id: string | null;
   status: string;
   created_at: string;
@@ -116,10 +117,14 @@ export interface OrderItem {
 
 export type OrderType = "PLAN" | "DOMAIN";
 
+/** Where a plan's site lives: gon.pe subdomain, a domain bought with the plan, or the customer's own domain. */
+export type SiteDomainMode = "GONPE_SUBDOMAIN" | "REGISTER_DOMAIN" | "EXTERNAL_DOMAIN";
+
 export interface Order {
   id: string;
   order_ref: string;
   order_type: OrderType;
+  domain_mode: SiteDomainMode;
   customer_id: string;
   subdomain_fqdn: string;
   status: OrderStatus;
@@ -156,9 +161,39 @@ export interface CheckoutDraft {
   planId: string;
   planName: string;
   planPrice: string;
-  reservationToken: string;
+  /** Missing in drafts saved before the 3 modes existed: treat as GONPE_SUBDOMAIN. */
+  domainMode?: SiteDomainMode;
+  /** gon.pe subdomain reservation (GONPE_SUBDOMAIN only). */
+  reservationToken?: string;
+  /** The site's name: minegocio.gon.pe or minegocio.com. */
   subdomainFqdn: string;
-  expiresAt: string;
+  expiresAt?: string;
+  /** Domain price in PEN (REGISTER_DOMAIN only). */
+  domainPricePen?: string;
+}
+
+export interface CreateOrderPayload {
+  plan_id: string;
+  domain_mode: SiteDomainMode;
+  reservation_token?: string;
+  domain?: string;
+  registrant_contact?: DomainContact;
+  notes?: string;
+}
+
+/** A customer's own domain used by a plan, with its DNS delegation status. */
+export interface SiteDomain {
+  id: string;
+  fqdn: string;
+  domain_mode: SiteDomainMode;
+  status: string;
+  expected_nameservers: string[];
+  delegation_verified_at: string | null;
+  delegation_checked_at: string | null;
+  delegation_last_result: string | null;
+  order_id: string | null;
+  order_status: OrderStatus | null;
+  registration_status: DomainStatus | null;
 }
 
 export type PaySofiaOrderStatus =

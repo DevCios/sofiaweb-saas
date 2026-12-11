@@ -6,6 +6,7 @@ import type {
   AuditLogItem,
   BackupItem,
   CheckoutDraft,
+  CreateOrderPayload,
   CustomerServicesOverview,
   CustomerDomain,
   CustomerSummary,
@@ -21,6 +22,7 @@ import type {
   PlatformBranding,
   ProvisioningJob,
   ServerItem,
+  SiteDomain,
   SubdomainCheckResponse,
   SubdomainReservation,
   TokenResponse,
@@ -234,7 +236,10 @@ export const api = {
       true
     ),
   myDomains: () => apiRequest<CustomerDomain[]>("/domains/me", {}, true),
-  createOrder: (payload: { plan_id: string; reservation_token: string; notes?: string }) =>
+  mySiteDomains: () => apiRequest<SiteDomain[]>("/site-domains/me", {}, true),
+  checkSiteDomain: (id: string) =>
+    apiRequest<SiteDomain>(`/site-domains/${id}/check`, { method: "POST" }, true),
+  createOrder: (payload: CreateOrderPayload) =>
     apiRequest<Order>(
       "/orders",
       {

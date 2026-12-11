@@ -132,6 +132,8 @@ interface ProvisioningProgressCardProps {
   subdomainFqdn?: string;
   isAdmin?: boolean;
   onRetry?: (jobId: string) => void;
+  /** The customer's own domain does not point at our nameservers yet. */
+  waitingForDns?: boolean;
 }
 
 export function ProvisioningProgressCard({
@@ -139,6 +141,7 @@ export function ProvisioningProgressCard({
   subdomainFqdn,
   isAdmin = false,
   onRetry,
+  waitingForDns = false,
 }: ProvisioningProgressCardProps) {
   const totalSteps = job.steps.length || 1;
   const completedSteps = job.steps.filter((s) => s.status === "COMPLETED").length;
@@ -149,7 +152,10 @@ export function ProvisioningProgressCard({
     job.steps.find((s) => s.status === "QUEUED");
   const isInProgress =
     job.status === "QUEUED" || job.status === "RUNNING" || job.status === "RETRYING";
-  const badge = getJobStatusBadge(job.status);
+  const badge =
+    waitingForDns && job.status === "QUEUED"
+      ? { label: "Esperando tu DNS", className: "bg-amber-100 text-amber-800 border border-amber-200" }
+      : getJobStatusBadge(job.status);
 
   return (
     <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-4">

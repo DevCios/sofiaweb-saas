@@ -22,6 +22,7 @@ import {
 import { useBranding } from "@/components/BrandingProvider";
 import { Navbar } from "@/components/Navbar";
 import { ProvisioningProgressCard } from "@/components/ProvisioningProgressCard";
+import { SiteDomainsCard } from "@/components/SiteDomainsCard";
 import { api, getStoredUser } from "@/lib/api";
 import type {
   CustomerDomain,
@@ -30,6 +31,7 @@ import type {
   MySubdomainsResponse,
   Order,
   Payment,
+  SiteDomain,
   UserOut,
 } from "@/types/api";
 
@@ -94,6 +96,7 @@ export default function ClientDashboardPage() {
   const [orders, setOrders] = useState<Order[]>([]);
   const [payments, setPayments] = useState<Payment[]>([]);
   const [domains, setDomains] = useState<CustomerDomain[]>([]);
+  const [siteDomains, setSiteDomains] = useState<SiteDomain[]>([]);
   const [services, setServices] = useState<CustomerServicesOverview>({
     hosting_services: [],
     email_services: [],
@@ -117,7 +120,7 @@ export default function ClientDashboardPage() {
 
   const loadData = async () => {
     try {
-      const [me, myOrders, mySubs, myPays, mySvcs, myDomains] = await Promise.all([
+      const [me, myOrders, mySubs, myPays, mySvcs, myDomains, mySites] = await Promise.all([
         api.me(),
         api.myOrders().catch(() => [] as Order[]),
         api.mySubdomains().catch(() => ({ subdomains: [], active_reservations: [] })),
@@ -128,9 +131,11 @@ export default function ClientDashboardPage() {
           provisioning_jobs: [],
         })),
         api.myDomains().catch(() => [] as CustomerDomain[]),
+        api.mySiteDomains().catch(() => [] as SiteDomain[]),
       ]);
       setUser(me);
       setDomains(myDomains);
+      setSiteDomains(mySites);
       setOrders(myOrders);
       setSubData(mySubs);
       setPayments(myPays);
@@ -158,9 +163,23 @@ export default function ClientDashboardPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Full domains (minegocio.com) are listed under Mis dominios.
+  const gonpeSubdomains = subData.subdomains.filter(
+    (s) => !s.domain_mode || s.domain_mode === "GONPE_SUBDOMAIN"
+  );
+
+  // Orders whose own domain does not point at our nameservers yet: their job waits (hours, not seconds).
+  const ordersWaitingDns = new Set(
+    siteDomains
+      .filter((s) => !s.delegation_verified_at && s.order_id)
+      .map((s) => s.order_id as string)
+  );
+
   const hasActiveProvisioning =
     services.provisioning_jobs.some(
-      (j) => j.status === "QUEUED" || j.status === "RUNNING" || j.status === "RETRYING"
+      (j) =>
+        (j.status === "RUNNING" || j.status === "RETRYING" || j.status === "QUEUED") &&
+        !(j.status === "QUEUED" && ordersWaitingDns.has(j.order_id))
     ) || domains.some((d) => d.status === "PAID" || d.status === "REGISTERING");
 
   useEffect(() => {
@@ -320,7 +339,7 @@ export default function ClientDashboardPage() {
                     Subdominios activos
                   </p>
                   <p className="mt-2 text-3xl font-extrabold text-slate-900">
-                    {subData.subdomains.length}
+                    {gonpeSubdomains.length}
                   </p>
                 </div>
                 <div className="rounded-2xl border border-slate-200 bg-white p-5">
@@ -342,6 +361,7 @@ export default function ClientDashboardPage() {
                       key={job.id}
                       job={job}
                       subdomainFqdn={ord?.subdomain_fqdn}
+                      waitingForDns={ordersWaitingDns.has(job.order_id)}
                     />
                   );
                 })}
@@ -434,7 +454,7 @@ export default function ClientDashboardPage() {
           {tab === "dominios" && (
             <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
               <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-                <h2 className="text-lg font-bold text-slate-900">Mis dominios</h2>
+                <h2 className="text-lg font-bold text-slate-900">Dominios registrados con nosotros</h2>
                 <Link
                   href="/dominios"
                   className="rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 transition"
@@ -444,7 +464,7 @@ export default function ClientDashboardPage() {
               </div>
               {domains.length === 0 ? (
                 <p className="text-sm text-slate-500">
-                  Aún no tienes dominios propios. Busca uno y regístralo a tu nombre.
+                  Aún no tienes dominios registrados con nosotros. Busca uno y regístralo a tu nombre.
                 </p>
               ) : (
                 <ul className="space-y-2">
@@ -473,6 +493,12 @@ export default function ClientDashboardPage() {
                   })}
                 </ul>
               )}
+              <SiteDomainsCard
+                sites={siteDomains}
+                onUpdated={(updated) =>
+                  setSiteDomains((prev) => prev.map((s) => (s.id === updated.id ? updated : s)))
+                }
+              />
             </div>
           )}
 
@@ -480,14 +506,14 @@ export default function ClientDashboardPage() {
             <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-6">
               <div>
                 <h2 className="text-lg font-bold text-slate-900 mb-2">Subdominios registrados</h2>
-                {subData.subdomains.length === 0 ? (
+                {gonpeSubdomains.length === 0 ? (
                   <p className="text-sm text-slate-500">
                     Tus subdominios se activarán automáticamente tras confirmar el pago y completar
                     el wizard.
                   </p>
                 ) : (
                   <ul className="space-y-2">
-                    {subData.subdomains.map((s) => (
+                    {gonpeSubdomains.map((s) => (
                       <li
                         key={s.id}
                         className="flex items-center justify-between rounded-xl border border-slate-200 px-4 py-3 text-sm"
@@ -688,6 +714,7 @@ export default function ClientDashboardPage() {
                         key={job.id}
                         job={job}
                         subdomainFqdn={ord?.subdomain_fqdn}
+                        waitingForDns={ordersWaitingDns.has(job.order_id)}
                       />
                     );
                   })}

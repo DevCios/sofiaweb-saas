@@ -20,7 +20,31 @@ import {
 import { Navbar } from "@/components/Navbar";
 import { useBranding } from "@/components/BrandingProvider";
 import { api, getStoredUser, saveCheckoutDraft } from "@/lib/api";
-import type { Plan, SubdomainCheckResponse, SubdomainReservation } from "@/types/api";
+import type {
+  DomainQuote,
+  Plan,
+  SiteDomainMode,
+  SubdomainCheckResponse,
+  SubdomainReservation,
+} from "@/types/api";
+
+const MODE_TABS: { mode: SiteDomainMode; title: string; hint: string }[] = [
+  { mode: "GONPE_SUBDOMAIN", title: "Subdominio .gon.pe", hint: "Incluido en tu plan" },
+  { mode: "REGISTER_DOMAIN", title: "Comprar dominio", hint: "minegocio.com + plan" },
+  { mode: "EXTERNAL_DOMAIN", title: "Ya tengo dominio", hint: "Namecheap, GoDaddy, Hostinger…" },
+];
+
+/** Light client-side check; the backend validates for real. */
+function normalizeOwnDomain(raw: string): string | null {
+  let d = raw.trim().toLowerCase().replace(/^https?:\/\//, "").split("/")[0].replace(/\.$/, "");
+  if (d.startsWith("www.")) d = d.slice(4);
+  const labels = d.split(".");
+  if (labels.length < 2 || d.length > 253) return null;
+  if (!labels.every((l) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(l))) return null;
+  if (!/^[a-z]{2,24}$/.test(labels[labels.length - 1])) return null;
+  if (d === "gon.pe" || d.endsWith(".gon.pe")) return null;
+  return d;
+}
 
 export default function HomePage() {
   const { branding } = useBranding();
@@ -36,6 +60,21 @@ export default function HomePage() {
   const [reserving, setReserving] = useState(false);
   const [reservation, setReservation] = useState<SubdomainReservation | null>(null);
   const [subError, setSubError] = useState<string | null>(null);
+
+  // Where the site will live (the 3 ways to have a website).
+  const [mode, setMode] = useState<SiteDomainMode>("GONPE_SUBDOMAIN");
+  const [domainInput, setDomainInput] = useState("");
+  const [domainQuote, setDomainQuote] = useState<DomainQuote | null>(null);
+  const [checkingDomain, setCheckingDomain] = useState(false);
+  const [ownDomainInput, setOwnDomainInput] = useState("");
+  const [ownDomain, setOwnDomain] = useState<string | null>(null);
+
+  const siteName =
+    mode === "GONPE_SUBDOMAIN"
+      ? reservation?.fqdn ?? null
+      : mode === "REGISTER_DOMAIN"
+        ? (domainQuote?.available ? domainQuote.domain : null)
+        : ownDomain;
 
   useEffect(() => {
     api
@@ -79,16 +118,50 @@ export default function HomePage() {
     }
   };
 
+  const handleCheckDomain = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const value = domainInput.trim().toLowerCase();
+    if (!value) return;
+    setCheckingDomain(true);
+    setSubError(null);
+    setDomainQuote(null);
+    try {
+      setDomainQuote(await api.checkDomain(value.includes(".") ? value : `${value}.com`));
+    } catch (err) {
+      setSubError(err instanceof Error ? err.message : "No se pudo consultar el dominio.");
+    } finally {
+      setCheckingDomain(false);
+    }
+  };
+
+  const handleUseOwnDomain = (e: React.FormEvent) => {
+    e.preventDefault();
+    const domain = normalizeOwnDomain(ownDomainInput);
+    setOwnDomain(domain);
+    setSubError(domain ? null : "Escribe tu dominio así: minegocio.com (sin .gon.pe).");
+  };
+
   const handleContinueCheckout = () => {
-    if (!selectedPlan || !reservation) return;
-    saveCheckoutDraft({
-      planId: selectedPlan.id,
-      planName: selectedPlan.name,
-      planPrice: selectedPlan.price_pen,
-      reservationToken: reservation.reservation_token,
-      subdomainFqdn: reservation.fqdn,
-      expiresAt: reservation.expires_at,
-    });
+    if (!selectedPlan || !siteName) return;
+    const base = { planId: selectedPlan.id, planName: selectedPlan.name, planPrice: selectedPlan.price_pen };
+    if (mode === "GONPE_SUBDOMAIN" && reservation) {
+      saveCheckoutDraft({
+        ...base,
+        domainMode: mode,
+        reservationToken: reservation.reservation_token,
+        subdomainFqdn: reservation.fqdn,
+        expiresAt: reservation.expires_at,
+      });
+    } else if (mode === "REGISTER_DOMAIN" && domainQuote?.price_pen) {
+      saveCheckoutDraft({
+        ...base,
+        domainMode: mode,
+        subdomainFqdn: domainQuote.domain,
+        domainPricePen: domainQuote.price_pen,
+      });
+    } else {
+      saveCheckoutDraft({ ...base, domainMode: "EXTERNAL_DOMAIN", subdomainFqdn: siteName });
+    }
     const user = getStoredUser();
     if (user) {
       router.push("/checkout");
@@ -124,8 +197,33 @@ export default function HomePage() {
             className="mx-auto mt-10 max-w-2xl rounded-2xl border border-slate-200 bg-white p-5 shadow-lg shadow-slate-200/60"
           >
             <p className="text-left text-xs font-semibold uppercase tracking-wider text-slate-500 mb-2">
-              Paso 1 / Paso 2 — Verifica y reserva temporalmente tu subdominio
+              ¿Dónde estará tu página web?
             </p>
+            <div role="tablist" aria-label="Tipo de dominio" className="mb-4 grid grid-cols-3 gap-2">
+              {MODE_TABS.map((tab) => (
+                <button
+                  key={tab.mode}
+                  type="button"
+                  role="tab"
+                  aria-selected={mode === tab.mode}
+                  onClick={() => {
+                    setMode(tab.mode);
+                    setSubError(null);
+                  }}
+                  className={`rounded-xl border px-2 py-2.5 text-center transition ${
+                    mode === tab.mode
+                      ? "border-indigo-600 bg-indigo-50 ring-2 ring-indigo-600/15"
+                      : "border-slate-200 hover:border-slate-300"
+                  }`}
+                >
+                  <span className="block text-sm font-semibold text-slate-900">{tab.title}</span>
+                  <span className="block text-[11px] text-slate-500">{tab.hint}</span>
+                </button>
+              ))}
+            </div>
+
+            {mode === "GONPE_SUBDOMAIN" && (
+            <>
             <form onSubmit={handleCheckSubdomain} className="flex flex-col gap-3 sm:flex-row">
               <div className="relative flex flex-1 items-center rounded-xl border border-slate-300 bg-slate-50 focus-within:border-indigo-500 focus-within:bg-white focus-within:ring-2 focus-within:ring-indigo-100">
                 <Search className="ml-3.5 h-4 w-4 text-slate-400" />
@@ -166,6 +264,128 @@ export default function HomePage() {
                 </button>
               ))}
             </div>
+            </>
+            )}
+
+            {mode === "REGISTER_DOMAIN" && (
+              <>
+                <form onSubmit={handleCheckDomain} className="flex flex-col gap-3 sm:flex-row">
+                  <div className="relative flex flex-1 items-center rounded-xl border border-slate-300 bg-slate-50 focus-within:border-indigo-500 focus-within:bg-white focus-within:ring-2 focus-within:ring-indigo-100">
+                    <Search className="ml-3.5 h-4 w-4 text-slate-400" />
+                    <input
+                      type="text"
+                      value={domainInput}
+                      onChange={(e) => {
+                        setDomainInput(e.target.value);
+                        setDomainQuote(null);
+                      }}
+                      placeholder="minegocio.com"
+                      aria-label="Dominio a comprar"
+                      className="w-full bg-transparent px-3 py-3 text-sm font-medium text-slate-900 outline-none placeholder:text-slate-400"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={checkingDomain || !domainInput.trim()}
+                    className="inline-flex items-center justify-center gap-2 rounded-xl bg-indigo-600 px-6 py-3 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700 disabled:opacity-50 transition"
+                  >
+                    {checkingDomain ? "Buscando..." : "Buscar"}
+                  </button>
+                </form>
+                <p className="mt-2.5 text-left text-xs text-slate-500">
+                  El dominio se paga junto con el plan (1 año) y queda configurado automáticamente.
+                </p>
+                {domainQuote && (
+                  <div
+                    className={`mt-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border px-4 py-3 text-left text-sm ${
+                      domainQuote.available
+                        ? "border-emerald-200 bg-emerald-50 text-emerald-900"
+                        : "border-amber-200 bg-amber-50 text-amber-900"
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5">
+                      {domainQuote.available ? (
+                        <CheckCircle2 className="h-5 w-5 text-emerald-600 shrink-0" />
+                      ) : (
+                        <XCircle className="h-5 w-5 text-amber-600 shrink-0" />
+                      )}
+                      <div>
+                        <p className="font-semibold">
+                          {domainQuote.domain}{" "}
+                          {domainQuote.available ? "está disponible" : "no está disponible"}
+                        </p>
+                        <p className="text-xs opacity-85">
+                          {domainQuote.available
+                            ? `S/ ${domainQuote.price_pen} por 1 año, además del plan`
+                            : domainQuote.reason || "Prueba con otro nombre u otra extensión."}
+                        </p>
+                      </div>
+                    </div>
+                    {domainQuote.available && selectedPlan && (
+                      <button
+                        type="button"
+                        onClick={handleContinueCheckout}
+                        className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700 transition shrink-0"
+                      >
+                        Continuar con {selectedPlan.name}
+                        <ArrowRight className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
+                )}
+              </>
+            )}
+
+            {mode === "EXTERNAL_DOMAIN" && (
+              <>
+                <form onSubmit={handleUseOwnDomain} className="flex flex-col gap-3 sm:flex-row">
+                  <div className="relative flex flex-1 items-center rounded-xl border border-slate-300 bg-slate-50 focus-within:border-indigo-500 focus-within:bg-white focus-within:ring-2 focus-within:ring-indigo-100">
+                    <Globe className="ml-3.5 h-4 w-4 text-slate-400" />
+                    <input
+                      type="text"
+                      value={ownDomainInput}
+                      onChange={(e) => {
+                        setOwnDomainInput(e.target.value);
+                        setOwnDomain(null);
+                      }}
+                      placeholder="minegocio.com"
+                      aria-label="Tu dominio"
+                      className="w-full bg-transparent px-3 py-3 text-sm font-medium text-slate-900 outline-none placeholder:text-slate-400"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={!ownDomainInput.trim()}
+                    className="inline-flex items-center justify-center gap-2 rounded-xl bg-indigo-600 px-6 py-3 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700 disabled:opacity-50 transition"
+                  >
+                    Usar este dominio
+                  </button>
+                </form>
+                <p className="mt-2.5 text-left text-xs text-slate-500">
+                  Sigues pagando el dominio donde lo compraste. Después del pago te diremos qué
+                  servidores DNS poner en tu proveedor; un solo cambio y nosotros configuramos web,
+                  correo y SSL.
+                </p>
+                {ownDomain && (
+                  <div className="mt-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-3 text-left text-sm text-indigo-950">
+                    <div className="flex items-center gap-2.5">
+                      <CheckCircle2 className="h-5 w-5 text-indigo-600 shrink-0" />
+                      <p className="font-semibold">Tu sitio estará en {ownDomain}</p>
+                    </div>
+                    {selectedPlan && (
+                      <button
+                        type="button"
+                        onClick={handleContinueCheckout}
+                        className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700 transition shrink-0"
+                      >
+                        Continuar con {selectedPlan.name}
+                        <ArrowRight className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
+                )}
+              </>
+            )}
 
             {subError && (
               <div className="mt-4 flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
@@ -174,7 +394,7 @@ export default function HomePage() {
               </div>
             )}
 
-            {checkResult && !reservation && (
+            {mode === "GONPE_SUBDOMAIN" && checkResult && !reservation && (
               <div
                 className={`mt-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border px-4 py-3 text-sm ${
                   checkResult.available
@@ -211,7 +431,7 @@ export default function HomePage() {
               </div>
             )}
 
-            {reservation && (
+            {mode === "GONPE_SUBDOMAIN" && reservation && (
               <div className="mt-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-3 text-left text-sm text-indigo-950">
                 <div className="flex items-center gap-2.5">
                   <Clock className="h-5 w-5 text-indigo-600 shrink-0" />
@@ -244,7 +464,7 @@ export default function HomePage() {
           </div>
 
           <p className="mt-4 text-sm text-slate-600">
-            ¿Prefieres tu propio dominio (.com, .net, .store...)?{" "}
+            ¿Solo quieres comprar un dominio, sin plan?{" "}
             <Link href="/dominios" className="font-semibold text-indigo-600 hover:underline">
               Busca y compra tu dominio
             </Link>
@@ -335,7 +555,7 @@ export default function HomePage() {
                     type="button"
                     onClick={() => {
                       setSelectedPlan(plan);
-                      if (!reservation) {
+                      if (!siteName) {
                         document.getElementById("subdominio")?.scrollIntoView({ behavior: "smooth" });
                       }
                     }}
@@ -401,15 +621,18 @@ export default function HomePage() {
       </section>
 
       {/* Sticky summary bar when both plan & reservation are ready */}
-      {selectedPlan && reservation && (
+      {selectedPlan && siteName && (
         <div className="sticky bottom-0 z-30 border-t border-indigo-200 bg-indigo-950 text-white px-4 py-3.5 shadow-xl">
           <div className="mx-auto flex max-w-7xl flex-col sm:flex-row items-center justify-between gap-3">
             <div className="text-sm">
               <span className="font-semibold text-indigo-200">Tu selección:</span>{" "}
               <strong>{selectedPlan.name}</strong> (S/ {selectedPlan.price_pen}/mes) +{" "}
               <span className="rounded bg-indigo-800 px-2 py-0.5 font-mono text-xs">
-                {reservation.fqdn}
+                {siteName}
               </span>
+              {mode === "REGISTER_DOMAIN" && domainQuote?.price_pen && (
+                <span className="ml-1 text-indigo-200">(dominio S/ {domainQuote.price_pen}/año)</span>
+              )}
             </div>
             <button
               type="button"
