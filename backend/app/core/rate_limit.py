@@ -42,8 +42,11 @@ class SecurityAndRateLimitMiddleware(BaseHTTPMiddleware):
         path = request.url.path
 
         if settings.RATE_LIMIT_ENABLED and request.method != "OPTIONS":
+            # nginx overwrites X-Real-IP with the peer address; the first X-Forwarded-For
+            # entry is whatever the client sent, so it cannot key a rate limit.
             client_ip = (
-                request.headers.get("x-forwarded-for", "").split(",")[0].strip()
+                request.headers.get("x-real-ip", "").strip()
+                or request.headers.get("x-forwarded-for", "").split(",")[-1].strip()
                 or (request.client.host if request.client else "unknown")
             )
             limit: int | None = None

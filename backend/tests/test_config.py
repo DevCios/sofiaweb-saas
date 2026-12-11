@@ -21,5 +21,10 @@ def test_production_rejects_missing_or_example_secrets(jwt_key: str, wizard_key:
 
 
 def test_production_accepts_real_secrets() -> None:
-    cfg = Settings(APP_ENV="production", JWT_SECRET_KEY=STRONG, WIZARD_ENCRYPTION_KEY=STRONG)
+    cfg = Settings(
+        APP_ENV="production",
+        JWT_SECRET_KEY=STRONG,
+        WIZARD_ENCRYPTION_KEY=STRONG,
+        TURNSTILE_SECRET_KEY=STRONG,
+    )
     assert cfg.APP_ENV == "production"

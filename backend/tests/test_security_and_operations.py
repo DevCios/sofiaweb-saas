@@ -41,6 +41,27 @@ async def test_security_headers_and_rate_limiting(client: AsyncClient) -> None:
 
 
 @pytest.mark.asyncio
+async def test_rate_limit_ignores_spoofed_forwarded_for(client: AsyncClient) -> None:
+    """nginx sets X-Real-IP; a client-chosen first X-Forwarded-For entry must not reset the limit."""
+    original_limit = settings.RATE_LIMIT_AUTH_PER_MINUTE
+    settings.RATE_LIMIT_AUTH_PER_MINUTE = 2
+    rate_limiter.clear()
+    try:
+        statuses = []
+        for i in range(3):
+            r = await client.post(
+                "/api/v1/auth/login",
+                json={"email": "nobody@gon.pe", "password": "wrong"},
+                headers={"X-Forwarded-For": f"10.0.0.{i}, 198.51.100.7", "X-Real-IP": "198.51.100.7"},
+            )
+            statuses.append(r.status_code)
+        assert statuses == [401, 401, 429]
+    finally:
+        settings.RATE_LIMIT_AUTH_PER_MINUTE = original_limit
+        rate_limiter.clear()
+
+
+@pytest.mark.asyncio
 async def test_suspensions_mail_abuse_auto_block_dnsbl_servers_backups_and_audit(
     client: AsyncClient,
     admin_headers: dict[str, str],

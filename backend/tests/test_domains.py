@@ -9,6 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
+from app.core.enums import OrderStatus
 from app.integrations.namecheap import NamecheapAPIError, NamecheapClient, NamecheapConfig
 from app.main import app
 from app.models.domain import Domain
@@ -292,6 +293,36 @@ async def test_domain_order_paid_then_registered(
     # Domain orders have no configuration wizard
     wiz = await client.get(f"/api/v1/orders/{order['id']}/wizard", headers=headers)
     assert wiz.status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_worker_claims_domains_one_by_one_and_skips_closed_orders(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    fake_nc: FakeNamecheap,
+    fake_pay: FakePaySofiaServer,
+) -> None:
+    headers = await _customer(client, "varios@ejemplo.pe")
+    for name in ("uno.com", "dos.com", "devuelto.com"):
+        await _order_and_pay(client, fake_pay, headers, name)
+    refunded = (
+        await db_session.execute(select(Domain).where(Domain.domain_name == "devuelto.com"))
+    ).scalar_one()
+    closed = (await db_session.execute(select(Order).where(Order.id == refunded.order_id))).scalar_one()
+    closed.status = OrderStatus.REFUNDED
+    await db_session.commit()
+
+    result = await process_domain_registrations(db_session, client=fake_nc.make_client(), batch_limit=10)
+    assert result == {"checked": 2, "active": 2, "pending": 0, "failed": 0}
+    sent = sorted(c["DomainName"] for c in fake_nc.commands("namecheap.domains.create"))
+    assert sent == ["dos.com", "uno.com"]
+    await db_session.refresh(refunded)
+    assert refunded.status.value == "PAID"  # never sent to Namecheap
+
+    # Later runs keep leaving the closed order's domain alone.
+    assert (await process_domain_registrations(db_session, client=fake_nc.make_client(), batch_limit=1))[
+        "checked"
+    ] == 0
 
 
 @pytest.mark.asyncio

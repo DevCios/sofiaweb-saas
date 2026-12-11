@@ -442,24 +442,35 @@ async def process_domain_registrations(
     """Registers paid domains and re-checks pending ones. Safe to run repeatedly."""
     counts = {"checked": 0, "active": 0, "pending": 0, "failed": 0}
     recheck_before = utc_now() - _REGISTERING_RECHECK
-    stmt = (
-        select(Domain)
-        .where(
-            (Domain.status == DomainStatus.PAID)
-            | (
-                (Domain.status == DomainStatus.REGISTERING)
-                & ((Domain.last_attempt_at.is_(None)) | (Domain.last_attempt_at <= recheck_before))
+    skipped: list[Any] = []
+    # One record per transaction: _register commits REGISTERING (the claim) before calling
+    # Namecheap, and that commit releases every row lock taken by the SELECT. Locking a whole
+    # batch would leave the rest unprotected, so an overlapping run could register a domain
+    # twice and then flag the real registration as failed.
+    for _ in range(batch_limit):
+        stmt = (
+            select(Domain)
+            .where(
+                (Domain.status == DomainStatus.PAID)
+                | (
+                    (Domain.status == DomainStatus.REGISTERING)
+                    & ((Domain.last_attempt_at.is_(None)) | (Domain.last_attempt_at <= recheck_before))
+                )
             )
+            .order_by(Domain.created_at.asc())
+            .limit(1)
+            .with_for_update(skip_locked=True)
         )
-        .order_by(Domain.created_at.asc())
-        .limit(batch_limit)
-        .with_for_update(skip_locked=True)
-    )
-    records = (await db.execute(stmt)).scalars().all()
-    for record in records:
+        if skipped:
+            stmt = stmt.where(Domain.id.not_in(skipped))
+        record = (await db.execute(stmt)).scalar_one_or_none()
+        if record is None:
+            break
         order = (await db.execute(select(Order).where(Order.id == record.order_id))).scalar_one()
         if order.status not in _REGISTRABLE_ORDER_STATUSES:
             # Refunded or otherwise closed while waiting: never register.
+            skipped.append(record.id)
+            await db.commit()
             continue
         counts["checked"] += 1
         if record.status == DomainStatus.PAID:
