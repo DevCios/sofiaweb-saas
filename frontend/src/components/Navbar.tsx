@@ -48,7 +48,7 @@ export function Navbar() {
             Planes
           </Link>
           <Link href="/#subdominio" className="hover:text-indigo-600 transition">
-            Subdominio .gon.pe
+            Dominio .gon.pe
           </Link>
           <Link href="/dominios" className="hover:text-indigo-600 transition">
             Dominios

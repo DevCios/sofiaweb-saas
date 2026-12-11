@@ -30,7 +30,7 @@ import type {
 } from "@/types/api";
 
 const MODE_TABS: { mode: SiteDomainMode; title: string; hint: string }[] = [
-  { mode: "GONPE_SUBDOMAIN", title: "Subdominio .gon.pe", hint: "Incluido en tu plan" },
+  { mode: "GONPE_SUBDOMAIN", title: "Dominio .gon.pe", hint: "Incluido en tu plan" },
   { mode: "REGISTER_DOMAIN", title: "Comprar dominio", hint: "minegocio.com + plan" },
   { mode: "EXTERNAL_DOMAIN", title: "Ya tengo dominio", hint: "Namecheap, GoDaddy, Hostinger…" },
 ];
@@ -425,7 +425,7 @@ export default function HomePage() {
                   <Clock className="h-5 w-5 text-indigo-600 shrink-0" />
                   <div>
                     <p className="font-semibold">
-                      Subdominio reservado temporalmente: {reservation.fqdn}
+                      Dominio reservado temporalmente: {reservation.fqdn}
                     </p>
                     <p className="text-xs text-indigo-700">
                       Reserva activa hasta{" "}

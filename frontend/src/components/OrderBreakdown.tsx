@@ -48,7 +48,7 @@ export function OrderBreakdown({
             {mode === "REGISTER_DOMAIN"
               ? "(dominio, 1 año)"
               : mode === "GONPE_SUBDOMAIN"
-                ? "(subdominio incluido)"
+                ? "(dominio .gon.pe incluido)"
                 : "(tu dominio)"}
           </span>
         </span>
@@ -74,7 +74,7 @@ export function OrderBreakdown({
           {mode === "EXTERNAL_DOMAIN" && (
             <li>Tu dominio lo sigues renovando donde lo compraste.</li>
           )}
-          {mode === "GONPE_SUBDOMAIN" && <li>El subdominio .gon.pe no tiene costo adicional.</li>}
+          {mode === "GONPE_SUBDOMAIN" && <li>El dominio .gon.pe no tiene costo adicional.</li>}
         </ul>
       </div>
     </div>

@@ -18,7 +18,7 @@ import { api, clearCheckoutDraft, getCheckoutDraft, getStoredUser } from "@/lib/
 import type { CheckoutDraft, CreateOrderPayload, Order, SiteDomainMode } from "@/types/api";
 
 const SITE_LABEL: Record<SiteDomainMode, string> = {
-  GONPE_SUBDOMAIN: "Subdominio reservado",
+  GONPE_SUBDOMAIN: "Dominio .gon.pe reservado",
   REGISTER_DOMAIN: "Dominio nuevo (1 año)",
   EXTERNAL_DOMAIN: "Tu dominio",
 };
@@ -185,7 +185,7 @@ export default function CheckoutPage() {
             <div className="text-center py-6">
               <h1 className="text-xl font-bold text-slate-900">Aún no elegiste plan y dominio</h1>
               <p className="mt-2 text-sm text-slate-600">
-                Elige un plan y dónde estará tu página: un subdominio .gon.pe, un dominio nuevo o
+                Elige un plan y dónde estará tu página: un dominio .gon.pe, un dominio nuevo o
                 el dominio que ya tienes.
               </p>
               <Link
