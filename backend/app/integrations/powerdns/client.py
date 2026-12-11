@@ -43,8 +43,11 @@ class PowerDnsClient:
             "Accept": "application/json",
         }
 
-    async def patch_rrsets(self, rrsets: list[dict[str, Any]]) -> None:
-        url = f"/servers/{self.config.POWERDNS_SERVER_ID}/zones/{self.config.canonical_zone}"
+    def _zone_url(self, zone: str | None) -> str:
+        return f"/servers/{self.config.POWERDNS_SERVER_ID}/zones/{canonical_fqdn(zone or self.config.canonical_zone)}"
+
+    async def patch_rrsets(self, rrsets: list[dict[str, Any]], *, zone: str | None = None) -> None:
+        url = self._zone_url(zone)
         async with httpx.AsyncClient(
             base_url=self.config.base_url,
             timeout=self.config.POWERDNS_TIMEOUT_SECONDS,
@@ -62,8 +65,51 @@ class PowerDnsClient:
             except httpx.HTTPError:
                 pass
 
-    async def get_zone(self) -> dict[str, Any]:
-        url = f"/servers/{self.config.POWERDNS_SERVER_ID}/zones/{self.config.canonical_zone}"
+    async def ensure_zone(self, zone: str) -> bool:
+        """Create a native-primary zone served by the platform nameservers if missing.
+
+        Returns True when the zone was created now. The NOTIFY that follows lets
+        the secondary pick the zone up (autosecondary on VPS1).
+        """
+        name = canonical_fqdn(zone)
+        async with httpx.AsyncClient(
+            base_url=self.config.base_url,
+            timeout=self.config.POWERDNS_TIMEOUT_SECONDS,
+            transport=self._transport,
+        ) as client:
+            resp = await client.get(self._zone_url(name), headers=self._headers())
+            if resp.status_code == 200:
+                return False
+            if resp.status_code not in (404, 422):
+                raise PowerDnsAPIError(
+                    f"PowerDNS GET zone {name} falló con HTTP {resp.status_code}",
+                    status_code=resp.status_code,
+                )
+            created = await client.post(
+                f"/servers/{self.config.POWERDNS_SERVER_ID}/zones",
+                headers=self._headers(),
+                json={
+                    "name": name,
+                    "kind": "Master",
+                    "nameservers": self.config.platform_nameservers,
+                    "soa_edit_api": "DEFAULT",
+                },
+            )
+            if created.status_code == 409:
+                return False
+            if created.status_code not in (200, 201):
+                raise PowerDnsAPIError(
+                    f"PowerDNS no pudo crear la zona {name}: HTTP {created.status_code} {created.text[:200]}",
+                    status_code=created.status_code,
+                )
+            try:
+                await client.put(f"{self._zone_url(name)}/notify", headers=self._headers())
+            except httpx.HTTPError:
+                pass
+            return True
+
+    async def get_zone(self, zone: str | None = None) -> dict[str, Any]:
+        url = self._zone_url(zone)
         async with httpx.AsyncClient(
             base_url=self.config.base_url,
             timeout=self.config.POWERDNS_TIMEOUT_SECONDS,
@@ -84,12 +130,15 @@ class PowerDnsClient:
         record_type: str,
         content: str,
         ttl: int = 300,
+        zone: str | None = None,
     ) -> dict[str, Any]:
         return (await self.upsert_records([
             {"name": name, "record_type": record_type, "content": content, "ttl": ttl}
-        ]))[0]
+        ], zone=zone))[0]
 
-    async def upsert_records(self, records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    async def upsert_records(
+        self, records: list[dict[str, Any]], *, zone: str | None = None
+    ) -> list[dict[str, Any]]:
         """Replace multiple independent RRsets in one authoritative DNS API request."""
         rrsets: list[dict[str, Any]] = []
         results: list[dict[str, Any]] = []
@@ -108,22 +157,24 @@ class PowerDnsClient:
             })
             results.append({"name": fqdn, "type": rtype, "ttl": ttl, "content": formatted})
         if rrsets:
-            await self.patch_rrsets(rrsets)
+            await self.patch_rrsets(rrsets, zone=zone)
         return results
 
-    async def delete_record(self, *, name: str, record_type: str) -> None:
+    async def delete_record(self, *, name: str, record_type: str, zone: str | None = None) -> None:
         rrset = {
             "name": canonical_fqdn(name),
             "type": record_type.upper(),
             "changetype": "DELETE",
         }
-        await self.patch_rrsets([rrset])
+        await self.patch_rrsets([rrset], zone=zone)
 
-    async def verify_records_exist(self, expected: list[tuple[str, str]]) -> dict[str, Any]:
-        zone = await self.get_zone()
+    async def verify_records_exist(
+        self, expected: list[tuple[str, str]], *, zone: str | None = None
+    ) -> dict[str, Any]:
+        zone_data = await self.get_zone(zone)
         present = {
             (r["name"].lower(), r["type"].upper())
-            for r in (zone.get("rrsets") or [])
+            for r in (zone_data.get("rrsets") or [])
             if r.get("records")
         }
         missing = [
@@ -141,49 +192,66 @@ class PowerDnsClient:
         timeout_seconds: float = 180.0,
         poll_interval_seconds: float = 10.0,
     ) -> bool:
-        """Waits until public DNS resolvers (Cloudflare + Google DoH) serve A <fqdn> -> expected_ip.
-
-        Prevents calling ACME/Let's Encrypt before external DNS (e.g. Linode NS) propagates,
-        which would otherwise poison ACME/local resolvers with a cached NXDOMAIN.
-        """
-        if self._transport is not None or not expected_ip or expected_ip in ("0.0.0.0", "127.0.0.1"):
+        if self._transport is not None:  # tests: no public DNS
             return True
-
-        domain = fqdn.strip().lower().rstrip(".")
-        doh_endpoints = (
-            ("https://cloudflare-dns.com/dns-query", {"name": domain, "type": "A"}),
-            ("https://dns.google/resolve", {"name": domain, "type": "A"}),
+        return await wait_for_public_a_record(
+            fqdn=fqdn,
+            expected_ip=expected_ip,
+            timeout_seconds=timeout_seconds,
+            poll_interval_seconds=poll_interval_seconds,
         )
-        deadline = asyncio.get_running_loop().time() + timeout_seconds
 
-        async with httpx.AsyncClient(timeout=8.0) as client:
-            while True:
-                resolved_all = True
-                for url, params in doh_endpoints:
-                    try:
-                        resp = await client.get(
-                            url,
-                            params=params,
-                            headers={"Accept": "application/dns-json"},
-                        )
-                        if resp.status_code != 200:
-                            resolved_all = False
-                            continue
-                        data = resp.json()
-                        answers = data.get("Answer") or []
-                        ips = {
-                            str(ans.get("data", "")).strip()
-                            for ans in answers
-                            if ans.get("type") == 1
-                        }
-                        if expected_ip not in ips:
-                            resolved_all = False
-                    except Exception:
+
+async def wait_for_public_a_record(
+    *,
+    fqdn: str,
+    expected_ip: str,
+    timeout_seconds: float = 180.0,
+    poll_interval_seconds: float = 10.0,
+) -> bool:
+    """Waits until public DNS resolvers (Cloudflare + Google DoH) serve A <fqdn> -> expected_ip.
+
+    Prevents calling ACME/Let's Encrypt before external DNS (e.g. Linode NS) propagates,
+    which would otherwise poison ACME/local resolvers with a cached NXDOMAIN.
+    """
+    if not expected_ip or expected_ip in ("0.0.0.0", "127.0.0.1"):
+        return True
+
+    domain = fqdn.strip().lower().rstrip(".")
+    doh_endpoints = (
+        ("https://cloudflare-dns.com/dns-query", {"name": domain, "type": "A"}),
+        ("https://dns.google/resolve", {"name": domain, "type": "A"}),
+    )
+    deadline = asyncio.get_running_loop().time() + timeout_seconds
+
+    async with httpx.AsyncClient(timeout=8.0) as client:
+        while True:
+            resolved_all = True
+            for url, params in doh_endpoints:
+                try:
+                    resp = await client.get(
+                        url,
+                        params=params,
+                        headers={"Accept": "application/dns-json"},
+                    )
+                    if resp.status_code != 200:
                         resolved_all = False
+                        continue
+                    data = resp.json()
+                    answers = data.get("Answer") or []
+                    ips = {
+                        str(ans.get("data", "")).strip()
+                        for ans in answers
+                        if ans.get("type") == 1
+                    }
+                    if expected_ip not in ips:
+                        resolved_all = False
+                except Exception:
+                    resolved_all = False
 
-                if resolved_all:
-                    return True
-                remaining = deadline - asyncio.get_running_loop().time()
-                if remaining <= 0:
-                    return False
-                await asyncio.sleep(min(poll_interval_seconds, remaining))
+            if resolved_all:
+                return True
+            remaining = deadline - asyncio.get_running_loop().time()
+            if remaining <= 0:
+                return False
+            await asyncio.sleep(min(poll_interval_seconds, remaining))

@@ -5,7 +5,7 @@ import httpx
 
 from app.integrations.linode_dns.config import LinodeDNSConfig, get_linode_dns_config
 from app.integrations.linode_dns.exceptions import LinodeDNSAPIError, LinodeDNSConfigError
-from app.integrations.powerdns.client import canonical_fqdn
+from app.integrations.powerdns.client import canonical_fqdn, wait_for_public_a_record
 
 
 class LinodeDNSClient:
@@ -20,6 +20,8 @@ class LinodeDNSClient:
         self._transport = transport
         self._domain_id: int | None = self.config.LINODE_DOMAIN_ID or None
         self._domain_id_validated = False
+        # Customer domain zones (minegocio.com) by name, looked up on first use.
+        self._zone_ids: dict[str, int] = {}
 
     def _headers(self) -> dict[str, str]:
         token = self.config.LINODE_API_TOKEN.strip()
@@ -94,21 +96,60 @@ class LinodeDNSClient:
             status_code=404,
         )
 
-    def _relative_name(self, name: str) -> str:
+    def _is_primary_zone(self, zone: str | None) -> bool:
+        return zone is None or canonical_fqdn(zone) == self.config.canonical_zone.lower()
+
+    async def _zone_id(self, zone: str | None) -> int:
+        if self._is_primary_zone(zone):
+            return await self._get_domain_id()
+        name = canonical_fqdn(zone or "").rstrip(".")
+        if name in self._zone_ids:
+            return self._zone_ids[name]
+        page = 1
+        while True:
+            result = await self._request("GET", "/domains", params={"page": page, "page_size": 500})
+            for domain in result.get("data", []):
+                if str(domain.get("domain", "")).rstrip(".").lower() == name:
+                    self._zone_ids[name] = int(domain["id"])
+                    return self._zone_ids[name]
+            if page >= int(result.get("pages", 1)):
+                break
+            page += 1
+        raise LinodeDNSAPIError(f"No se encontró la zona {name} en Linode.", status_code=404)
+
+    async def ensure_zone(self, zone: str) -> bool:
+        """Create a master zone for a customer domain if missing. True when created now."""
+        name = canonical_fqdn(zone).rstrip(".")
+        try:
+            await self._zone_id(name)
+            return False
+        except LinodeDNSAPIError as exc:
+            if exc.status_code != 404:
+                raise
+        created = await self._request(
+            "POST",
+            "/domains",
+            payload={"domain": name, "type": "master", "soa_email": self.config.LINODE_SOA_EMAIL},
+        )
+        self._zone_ids[name] = int(created["id"])
+        return True
+
+    def _relative_name(self, name: str, zone: str | None = None) -> str:
         fqdn = canonical_fqdn(name).lower()
-        zone = self.config.canonical_zone.lower()
-        if fqdn == zone:
+        zone_name = canonical_fqdn(zone).lower() if zone else self.config.canonical_zone.lower()
+        if fqdn == zone_name:
             return ""
-        suffix = f".{zone}"
+        suffix = f".{zone_name}"
         if not fqdn.endswith(suffix):
-            raise ValueError(f"El nombre DNS {fqdn} está fuera de la zona {zone}.")
+            raise ValueError(f"El nombre DNS {fqdn} está fuera de la zona {zone_name}.")
         return fqdn[: -len(suffix)]
 
-    def _absolute_name(self, relative_name: str | None) -> str:
+    def _absolute_name(self, relative_name: str | None, zone: str | None = None) -> str:
+        zone_name = canonical_fqdn(zone).lower() if zone else self.config.canonical_zone.lower()
         relative = (relative_name or "").strip().rstrip(".")
         if not relative:
-            return self.config.canonical_zone.lower()
-        return canonical_fqdn(f"{relative}.{self.config.LINODE_DOMAIN_NAME}").lower()
+            return zone_name
+        return canonical_fqdn(f"{relative}.{zone_name}").lower()
 
     async def _list_records(self, domain_id: int) -> list[dict[str, Any]]:
         records: list[dict[str, Any]] = []
@@ -150,16 +191,19 @@ class LinodeDNSClient:
         record_type: str,
         content: str,
         ttl: int = 300,
+        zone: str | None = None,
     ) -> dict[str, Any]:
         return (await self.upsert_records([
             {"name": name, "record_type": record_type, "content": content, "ttl": ttl}
-        ]))[0]
+        ], zone=zone))[0]
 
-    async def upsert_records(self, records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    async def upsert_records(
+        self, records: list[dict[str, Any]], *, zone: str | None = None
+    ) -> list[dict[str, Any]]:
         """List the zone once, then apply independent RRset changes concurrently."""
         if not records:
             return []
-        domain_id = await self._get_domain_id()
+        domain_id = await self._zone_id(zone)
         current = await self._list_records(domain_id)
         operations: list[tuple[str, str, dict[str, Any]]] = []
         results: list[dict[str, Any]] = []
@@ -168,7 +212,7 @@ class LinodeDNSClient:
             rtype = str(item["record_type"]).upper()
             content = str(item["content"])
             ttl = int(item.get("ttl", 300))
-            relative_name = self._relative_name(name)
+            relative_name = self._relative_name(name, zone)
             existing = next((
                 record for record in current
                 if str(record.get("type", "")).upper() == rtype
@@ -188,11 +232,13 @@ class LinodeDNSClient:
         ))
         return results
 
-    async def verify_records_exist(self, expected: list[tuple[str, str]]) -> dict[str, Any]:
-        domain_id = await self._get_domain_id()
+    async def verify_records_exist(
+        self, expected: list[tuple[str, str]], *, zone: str | None = None
+    ) -> dict[str, Any]:
+        domain_id = await self._zone_id(zone)
         records = await self._list_records(domain_id)
         present = {
-            (self._absolute_name(record.get("name")), str(record.get("type", "")).upper())
+            (self._absolute_name(record.get("name"), zone), str(record.get("type", "")).upper())
             for record in records
         }
         missing = [
@@ -201,3 +247,20 @@ class LinodeDNSClient:
             if (canonical_fqdn(name).lower(), record_type.upper()) not in present
         ]
         return {"verified": not missing, "missing": missing}
+
+    async def wait_for_public_a_record(
+        self,
+        *,
+        fqdn: str,
+        expected_ip: str,
+        timeout_seconds: float = 180.0,
+        poll_interval_seconds: float = 10.0,
+    ) -> bool:
+        if self._transport is not None:  # tests: no public DNS
+            return True
+        return await wait_for_public_a_record(
+            fqdn=fqdn,
+            expected_ip=expected_ip,
+            timeout_seconds=timeout_seconds,
+            poll_interval_seconds=poll_interval_seconds,
+        )

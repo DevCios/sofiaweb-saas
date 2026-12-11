@@ -1,4 +1,5 @@
 from datetime import timedelta
+from decimal import Decimal
 import secrets
 from uuid import UUID
 
@@ -18,9 +19,11 @@ from app.core.enums import (
     ORDER_ALLOWED_TRANSITIONS,
     OrderStatus,
     ReservationStatus,
+    SiteDomainMode,
     SubdomainStatus,
     UserRole,
 )
+from app.integrations.namecheap import NamecheapClient
 from app.db.base import utc_now
 from app.db.session import get_db
 from app.integrations.pay_sofia import PaySofiaClient
@@ -30,9 +33,17 @@ from app.models.plan import Plan
 from app.models.subdomain import Subdomain, SubdomainReservation
 from app.models.user import Customer, User
 from app.modules.audit.service import record_audit
+from app.modules.domains.router import get_namecheap_client
+from app.modules.domains.service import (
+    DomainQuote,
+    build_domain_item,
+    build_domain_record,
+    quote_domain_for_sale,
+)
 from app.modules.orders.schemas import AdminDashboardOut, OrderCreateRequest, OrderOut
 from app.modules.payments.router import get_pay_sofia_client
 from app.modules.payments.service import cancel_order_with_pay_sofia
+from app.modules.site_domains.service import full_domain_in_use, normalize_external_domain
 from app.modules.subdomains.service import (
     expire_stale_reservations,
     validate_active_reservation_for_customer,
@@ -51,12 +62,26 @@ async def create_order(
     request: Request,
     current_user: User = Depends(get_current_user),
     customer: Customer = Depends(get_current_customer),
+    namecheap: NamecheapClient = Depends(get_namecheap_client),
     db: AsyncSession = Depends(get_db),
 ) -> OrderOut:
-    # 1. Validate active temporary subdomain reservation
-    reservation = await validate_active_reservation_for_customer(
-        db, payload.reservation_token, customer
-    )
+    # 1. Where the site will live: a reserved gon.pe subdomain or a full domain
+    reservation: SubdomainReservation | None = None
+    domain_quote: DomainQuote | None = None
+    if payload.domain_mode == SiteDomainMode.GONPE_SUBDOMAIN:
+        reservation = await validate_active_reservation_for_customer(
+            db, payload.reservation_token or "", customer
+        )
+        site_fqdn = reservation.fqdn
+    else:
+        if payload.domain_mode == SiteDomainMode.REGISTER_DOMAIN:
+            domain_quote = await quote_domain_for_sale(db, namecheap, payload.domain or "")
+            site_fqdn = domain_quote.domain
+        else:
+            site_fqdn = normalize_external_domain(payload.domain or "")
+        reason = await full_domain_in_use(db, site_fqdn, customer_id=customer.id)
+        if reason:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=reason)
 
     # 2. Validate active plan + load features for immutable snapshot
     plan_stmt = (
@@ -74,14 +99,16 @@ async def create_order(
     now = utc_now()
     order_expires_at = now + timedelta(minutes=settings.ORDER_EXPIRES_MINUTES)
 
+    total = plan.price_pen + (domain_quote.price_pen if domain_quote else Decimal("0"))
     order = Order(
         order_ref=_generate_order_ref(),
         customer_id=customer.id,
-        subdomain_fqdn=reservation.fqdn,
+        domain_mode=payload.domain_mode,
+        subdomain_fqdn=site_fqdn,
         status=OrderStatus.PENDING_PAYMENT,
         currency=plan.currency,
-        subtotal_amount=plan.price_pen,
-        total_amount=plan.price_pen,
+        subtotal_amount=total,
+        total_amount=total,
         expires_at=order_expires_at,
         notes=payload.notes,
     )
@@ -104,6 +131,7 @@ async def create_order(
             for f in plan.features
         ],
     }
+    # The plan item must stay first: the wizard and subscription read items[0].
     order.items.append(
         OrderItem(
             plan_id=plan.id,
@@ -116,13 +144,22 @@ async def create_order(
             plan_snapshot=snapshot,
         )
     )
+    if domain_quote is not None:
+        order.items.append(build_domain_item(domain_quote))
     db.add(order)
     await db.flush()
 
-    # Bind reservation to customer & order and hold it until payment order expiry
-    reservation.customer_id = customer.id
-    reservation.order_id = order.id
-    reservation.expires_at = order_expires_at
+    if reservation is not None:
+        # Bind reservation to customer & order and hold it until payment order expiry
+        reservation.customer_id = customer.id
+        reservation.order_id = order.id
+        reservation.expires_at = order_expires_at
+    if domain_quote is not None and payload.registrant_contact is not None:
+        db.add(
+            build_domain_record(
+                order=order, customer=customer, quote=domain_quote, contact=payload.registrant_contact
+            )
+        )
 
     await record_audit(
         db,
@@ -134,6 +171,7 @@ async def create_order(
         after_state={
             "order_ref": order.order_ref,
             "subdomain_fqdn": order.subdomain_fqdn,
+            "domain_mode": order.domain_mode.value,
             "plan_code": plan.code,
             "total_amount": str(order.total_amount),
             "status": order.status.value,

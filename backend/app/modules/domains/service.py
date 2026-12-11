@@ -36,6 +36,7 @@ from app.models.user import Customer, User
 from app.modules.audit.service import record_audit
 from app.modules.domains.pricing import calculate_domain_price, usd_to_pen
 from app.modules.domains.schemas import DomainContactIn
+from app.modules.provisioning.providers import get_dns_client
 
 # Phase 1 sells 1-year registrations only.
 REGISTRATION_YEARS = 1
@@ -44,6 +45,9 @@ _DOMAIN_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.[a-z]{2,24}$")
 
 # A domain in one of these states cannot be sold again.
 _BLOCKING_STATUSES = {DomainStatus.PAID, DomainStatus.REGISTERING, DomainStatus.ACTIVE}
+
+# Paid orders whose domain may still be registered (a plan order can be in its wizard).
+_REGISTRABLE_ORDER_STATUSES = {OrderStatus.PAID, OrderStatus.CONFIGURING, OrderStatus.PROVISIONING}
 
 # How long a REGISTERING row waits before the worker re-checks it with getInfo.
 _REGISTERING_RECHECK = timedelta(minutes=5)
@@ -164,6 +168,55 @@ async def _domain_taken_in_platform(db: AsyncSession, domain: str) -> bool:
     return (await db.execute(pending)).first() is not None
 
 
+async def quote_domain_for_sale(db: AsyncSession, client: NamecheapClient, raw_domain: str) -> DomainQuote:
+    """Normalize, check the platform and the registrar; 409 if it cannot be sold."""
+    domain = normalize_domain(raw_domain)
+    if await _domain_taken_in_platform(db, domain):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Este dominio ya tiene un pedido en curso.",
+        )
+    quote = await quote_domain(client, domain)
+    if not quote.available or quote.price_pen is None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=quote.reason or "Dominio no disponible.",
+        )
+    return quote
+
+
+def build_domain_item(quote: DomainQuote) -> OrderItem:
+    return OrderItem(
+        plan_id=None,
+        plan_code="DOMAIN_REGISTER",
+        plan_name=f"Dominio {quote.domain}",
+        service_type="DOMAIN",
+        quantity=1,
+        unit_price=quote.price_pen,
+        total_price=quote.price_pen,
+        plan_snapshot={"domain": quote.domain, "years": REGISTRATION_YEARS},
+    )
+
+
+def build_domain_record(
+    *, order: Order, customer: Customer, quote: DomainQuote, contact: DomainContactIn
+) -> Domain:
+    return Domain(
+        domain_name=quote.domain,
+        customer_id=customer.id,
+        order_id=order.id,
+        status=DomainStatus.PENDING_PAYMENT,
+        years=REGISTRATION_YEARS,
+        cost_usd=quote.cost_usd,
+        commission_rate=quote.commission_rate,
+        sale_price_usd=quote.sale_price_usd,
+        usd_to_pen_rate=quote.usd_to_pen_rate,
+        price_pen=quote.price_pen,
+        registrant_contact=contact.model_dump(mode="json"),
+        registration_attempts=0,
+    )
+
+
 async def create_domain_order(
     db: AsyncSession,
     *,
@@ -174,19 +227,8 @@ async def create_domain_order(
     contact: DomainContactIn,
     actor_ip: str | None = None,
 ) -> tuple[Order, Domain]:
-    domain = normalize_domain(raw_domain)
-    if await _domain_taken_in_platform(db, domain):
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Este dominio ya tiene un pedido en curso.",
-        )
-
-    quote = await quote_domain(client, domain)
-    if not quote.available or quote.price_pen is None:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=quote.reason or "Dominio no disponible.",
-        )
+    quote = await quote_domain_for_sale(db, client, raw_domain)
+    domain = quote.domain
 
     now = utc_now()
     order = Order(
@@ -200,35 +242,11 @@ async def create_domain_order(
         total_amount=quote.price_pen,
         expires_at=now + timedelta(minutes=settings.ORDER_EXPIRES_MINUTES),
     )
-    order.items.append(
-        OrderItem(
-            plan_id=None,
-            plan_code="DOMAIN_REGISTER",
-            plan_name=f"Dominio {domain}",
-            service_type="DOMAIN",
-            quantity=1,
-            unit_price=quote.price_pen,
-            total_price=quote.price_pen,
-            plan_snapshot={"domain": domain, "years": REGISTRATION_YEARS},
-        )
-    )
+    order.items.append(build_domain_item(quote))
     db.add(order)
     await db.flush()
 
-    record = Domain(
-        domain_name=domain,
-        customer_id=customer.id,
-        order_id=order.id,
-        status=DomainStatus.PENDING_PAYMENT,
-        years=REGISTRATION_YEARS,
-        cost_usd=quote.cost_usd,
-        commission_rate=quote.commission_rate,
-        sale_price_usd=quote.sale_price_usd,
-        usd_to_pen_rate=quote.usd_to_pen_rate,
-        price_pen=quote.price_pen,
-        registrant_contact=contact.model_dump(mode="json"),
-        registration_attempts=0,
-    )
+    record = build_domain_record(order=order, customer=customer, quote=quote, contact=contact)
     db.add(record)
     await db.flush()
 
@@ -309,7 +327,9 @@ async def _mark_active(record: Domain, order: Order, *, expires_at=None) -> None
         record.expires_at = expires_at.replace(tzinfo=timezone.utc) if expires_at.tzinfo is None else expires_at
     elif record.expires_at is None:
         record.expires_at = now + timedelta(days=365 * record.years)
-    _set_order_status(order, OrderStatus.ACTIVE)
+    # A domain bought with a plan: the order becomes ACTIVE only when the site is provisioned.
+    if order.order_type == OrderType.DOMAIN:
+        _set_order_status(order, OrderStatus.ACTIVE)
 
 
 async def _mark_failed(db: AsyncSession, record: Domain, order: Order, reason: str) -> None:
@@ -332,11 +352,18 @@ async def _mark_failed(db: AsyncSession, record: Domain, order: Order, reason: s
     )
 
 
+def _nameservers_for(order: Order, client: NamecheapClient) -> list[str] | None:
+    """A domain bought with a plan points straight at the platform nameservers."""
+    if order.order_type == OrderType.PLAN:
+        return [ns.rstrip(".") for ns in get_dns_client().config.platform_nameservers]
+    return client.config.nameservers or None
+
+
 async def _register(db: AsyncSession, client: NamecheapClient, record: Domain, order: Order) -> str:
     record.status = DomainStatus.REGISTERING
     record.registration_attempts += 1
     record.last_attempt_at = utc_now()
-    if order.status == OrderStatus.PAID:
+    if order.order_type == OrderType.DOMAIN and order.status == OrderStatus.PAID:
         _set_order_status(order, OrderStatus.PROVISIONING)
     # Persist REGISTERING before calling Namecheap: if the worker dies mid-call,
     # the next run checks getInfo instead of registering twice.
@@ -347,7 +374,7 @@ async def _register(db: AsyncSession, client: NamecheapClient, record: Domain, o
             record.domain_name,
             years=record.years,
             contact=_contact_from_record(record),
-            nameservers=client.config.nameservers or None,
+            nameservers=_nameservers_for(order, client),
         )
     except NamecheapAPIError as exc:
         if exc.domain_unavailable:
@@ -431,7 +458,7 @@ async def process_domain_registrations(
     records = (await db.execute(stmt)).scalars().all()
     for record in records:
         order = (await db.execute(select(Order).where(Order.id == record.order_id))).scalar_one()
-        if order.status not in {OrderStatus.PAID, OrderStatus.PROVISIONING}:
+        if order.status not in _REGISTRABLE_ORDER_STATUSES:
             # Refunded or otherwise closed while waiting: never register.
             continue
         counts["checked"] += 1

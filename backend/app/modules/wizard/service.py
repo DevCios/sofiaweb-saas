@@ -7,13 +7,15 @@ from sqlalchemy.orm import selectinload
 
 from app.core.config import settings
 from app.core.crypto import decrypt_secret_payload, encrypt_secret_payload
-from app.core.enums import OrderStatus, OrderType, ProvisioningJobStatus
+from app.core.enums import OrderStatus, OrderType, ProvisioningJobStatus, SiteDomainMode
 from app.db.base import utc_now
 from app.models.operations import ProvisioningJob, ProvisioningJobStep
 from app.models.order import Order, WizardConfiguration
+from app.models.subdomain import Subdomain
 from app.models.user import Customer, User
 from app.modules.audit.service import record_audit
 from app.modules.provisioning.queue import enqueue_provisioning_job
+from app.modules.site_domains.service import site_ready_for_provisioning
 from app.modules.wizard.schemas import (
     EmailAliasConfigOut,
     EmailConfigIn,
@@ -631,8 +633,17 @@ async def confirm_wizard_and_queue_provisioning(
     )
     await db.commit()
 
+    # A full domain that does not point at our nameservers yet keeps the job QUEUED;
+    # the delegation check (workers.tasks.site_domains) dispatches it later.
+    site = (
+        (await db.execute(select(Subdomain).where(Subdomain.id == order.subdomain_id))).scalar_one_or_none()
+        if order.subdomain_id
+        else None
+    )
+    waiting_for_dns = order.domain_mode != SiteDomainMode.GONPE_SUBDOMAIN and not site_ready_for_provisioning(site)
+
     # Publish only after commit so the worker can always see the job.
-    if settings.CELERY_AUTO_DISPATCH and job.status == ProvisioningJobStatus.QUEUED:
+    if settings.CELERY_AUTO_DISPATCH and job.status == ProvisioningJobStatus.QUEUED and not waiting_for_dns:
         task_id = await enqueue_provisioning_job(job.id)
         if task_id:
             job.celery_task_id = task_id

@@ -13,15 +13,32 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from app.core.enums import ReservationStatus, SubdomainStatus
+from app.core.enums import ReservationStatus, SiteDomainMode, SubdomainStatus
 from app.db.base import Base, SoftDeleteMixin, TimestampMixin, UUIDPrimaryKeyMixin
 
 
 class Subdomain(UUIDPrimaryKeyMixin, TimestampMixin, SoftDeleteMixin, Base):
+    """The name a plan's site and email live on.
+
+    Either a gon.pe subdomain (label set, records in the gon.pe zone) or a full
+    domain (label NULL, records in its own PowerDNS zone named after the fqdn).
+    """
+
     __tablename__ = "subdomains"
 
-    label: Mapped[str] = mapped_column(String(63), unique=True, index=True, nullable=False)
+    # Only gon.pe subdomains have a label; full domains keep it NULL.
+    label: Mapped[str | None] = mapped_column(String(63), unique=True, index=True, nullable=True)
     fqdn: Mapped[str] = mapped_column(String(255), unique=True, index=True, nullable=False)
+    domain_mode: Mapped[SiteDomainMode] = mapped_column(
+        SAEnum(SiteDomainMode, name="site_domain_mode", native_enum=False),
+        default=SiteDomainMode.GONPE_SUBDOMAIN,
+        server_default=SiteDomainMode.GONPE_SUBDOMAIN.value,
+        nullable=False,
+    )
+    # Set once public DNS shows the domain delegated to the platform nameservers.
+    delegation_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    delegation_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    delegation_last_result: Mapped[str | None] = mapped_column(String(255), nullable=True)
     customer_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid(as_uuid=True),
         ForeignKey("customers.id", ondelete="RESTRICT"),

@@ -15,6 +15,7 @@ from app.core.enums import (
     OrderStatus,
     OrderType,
     ReservationStatus,
+    SiteDomainMode,
     SubdomainStatus,
     SubscriptionStatus,
 )
@@ -147,8 +148,22 @@ async def _upsert_transactions(
             tx.approved_at = rtx.approved_at
 
 
+def _buys_domain(order: Order) -> bool:
+    """The order pays for a domain registration (alone or with a plan)."""
+    return order.order_type == OrderType.DOMAIN or order.domain_mode == SiteDomainMode.REGISTER_DOMAIN
+
+
 async def _subdomain_taken_by_other(db: AsyncSession, order: Order) -> bool:
     """True if another customer owns the name or holds it with their own order."""
+    if order.domain_mode != SiteDomainMode.GONPE_SUBDOMAIN:
+        site = (
+            await db.execute(select(Subdomain).where(Subdomain.fqdn == order.subdomain_fqdn))
+        ).scalar_one_or_none()
+        return (
+            site is not None
+            and site.status != SubdomainStatus.RELEASED
+            and site.customer_id not in (None, order.customer_id)
+        )
     label = order.subdomain_fqdn.split(".")[0]
     subdomain = (
         await db.execute(select(Subdomain).where(Subdomain.label == label))
@@ -169,6 +184,21 @@ async def _subdomain_taken_by_other(db: AsyncSession, order: Order) -> bool:
         SubdomainReservation.customer_id != order.customer_id,
     )
     return (await db.execute(other_hold)).first() is not None
+
+
+async def _ensure_pending_subscription(db: AsyncSession, order: Order, site: Subdomain) -> None:
+    """Initial PENDING subscription, activated after provisioning."""
+    existing = select(Subscription).where(Subscription.order_id == order.id)
+    if (await db.execute(existing)).scalar_one_or_none() is None and order.items:
+        db.add(
+            Subscription(
+                customer_id=order.customer_id,
+                plan_id=order.items[0].plan_id,
+                order_id=order.id,
+                subdomain_id=site.id,
+                status=SubscriptionStatus.PENDING,
+            )
+        )
 
 
 async def _apply_verified_payment_state(
@@ -240,6 +270,37 @@ async def _apply_verified_payment_state(
             order.paid_at = now
             await mark_domain_paid(db, order)
 
+        elif order.status == OrderStatus.PENDING_PAYMENT and order.domain_mode != SiteDomainMode.GONPE_SUBDOMAIN:
+            # Plan on a full domain: the site row is the domain itself (no gon.pe label).
+            order.status = OrderStatus.PAID
+            order.paid_at = now
+            site = (
+                await db.execute(select(Subdomain).where(Subdomain.fqdn == order.subdomain_fqdn))
+            ).scalar_one_or_none()
+            if site is None:
+                site = Subdomain(
+                    label=None,
+                    fqdn=order.subdomain_fqdn,
+                    customer_id=order.customer_id,
+                    status=SubdomainStatus.RESERVED,
+                    domain_mode=order.domain_mode,
+                )
+                db.add(site)
+                await db.flush()
+            else:
+                if site.status == SubdomainStatus.RELEASED:
+                    # Released earlier: start over, delegation must be shown again.
+                    site.status = SubdomainStatus.RESERVED
+                    site.delegation_verified_at = None
+                    site.delegation_checked_at = None
+                    site.delegation_last_result = None
+                site.customer_id = order.customer_id
+                site.domain_mode = order.domain_mode
+            order.subdomain_id = site.id
+            await _ensure_pending_subscription(db, order, site)
+            if order.domain_mode == SiteDomainMode.REGISTER_DOMAIN:
+                await mark_domain_paid(db, order)
+
         elif order.status == OrderStatus.PENDING_PAYMENT:
             order.status = OrderStatus.PAID
             order.paid_at = now
@@ -285,18 +346,7 @@ async def _apply_verified_payment_state(
                 hold.status = ReservationStatus.RELEASED
                 hold.released_at = now
 
-            # Create initial PENDING subscription (activated after provisioning)
-            existing_sub_stmt = select(Subscription).where(Subscription.order_id == order.id)
-            if (await db.execute(existing_sub_stmt)).scalar_one_or_none() is None and order.items:
-                db.add(
-                    Subscription(
-                        customer_id=order.customer_id,
-                        plan_id=order.items[0].plan_id,
-                        order_id=order.id,
-                        subdomain_id=subdomain.id,
-                        status=SubscriptionStatus.PENDING,
-                    )
-                )
+            await _ensure_pending_subscription(db, order, subdomain)
 
         if Decimal(remote.amount_refunded) > Decimal("0.00"):
             await record_audit(
@@ -326,14 +376,14 @@ async def _apply_verified_payment_state(
             if reservation:
                 reservation.status = ReservationStatus.RELEASED
                 reservation.released_at = now
-            if order.order_type == OrderType.DOMAIN:
+            if _buys_domain(order):
                 await mark_domain_cancelled(db, order)
 
     # 3. REFUNDED (full refund approved) -> mark order REFUNDED, NEVER auto-delete customer data
     elif remote.status == PaySofiaOrderStatus.REFUNDED:
         if OrderStatus.REFUNDED in ORDER_ALLOWED_TRANSITIONS.get(order.status, set()):
             order.status = OrderStatus.REFUNDED
-            if order.order_type == OrderType.DOMAIN:
+            if _buys_domain(order):
                 # A paid domain not yet sent to Namecheap must not be registered.
                 await mark_domain_cancelled(db, order)
 
@@ -783,7 +833,7 @@ async def cancel_order_with_pay_sofia(
         if reservation:
             reservation.status = ReservationStatus.RELEASED
             reservation.released_at = now
-        if order.order_type == OrderType.DOMAIN:
+        if _buys_domain(order):
             await mark_domain_cancelled(db, order)
 
     await db.commit()

@@ -11,6 +11,7 @@ celery_app = Celery(
         "workers.tasks.provisioning",
         "workers.tasks.operations",
         "workers.tasks.domains",
+        "workers.tasks.site_domains",
     ],
 )
 
@@ -32,6 +33,11 @@ celery_app.conf.update(
         "register-paid-domains": {
             "task": "workers.tasks.domains.register_paid_domains",
             "schedule": 120.0,  # every 2 minutes
+        },
+        # Starts setup of customer domains once they point at the platform nameservers
+        "verify-site-domain-delegations": {
+            "task": "workers.tasks.site_domains.verify_site_domain_delegations",
+            "schedule": 300.0,  # every 5 minutes
         },
         "expire-stale-subdomain-reservations": {
             "task": "workers.tasks.payments.expire_stale_subdomain_reservations",

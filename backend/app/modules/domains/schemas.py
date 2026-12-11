@@ -2,9 +2,10 @@ from datetime import datetime
 from decimal import Decimal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.core.enums import DomainStatus
+from app.modules.domains.contact import DomainContactIn  # noqa: F401  (re-exported)
 from app.modules.orders.schemas import OrderOut
 
 
@@ -21,23 +22,6 @@ class DomainQuoteOut(BaseModel):
     currency: str = "PEN"
     price_pen: Decimal | None = None
     reason: str | None = None
-
-
-class DomainContactIn(BaseModel):
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-
-    first_name: str = Field(min_length=1, max_length=120)
-    last_name: str = Field(min_length=1, max_length=120)
-    organization: str | None = Field(default=None, max_length=200)
-    address1: str = Field(min_length=3, max_length=200)
-    address2: str | None = Field(default=None, max_length=200)
-    city: str = Field(min_length=2, max_length=50)
-    state_province: str = Field(min_length=2, max_length=50)
-    postal_code: str = Field(min_length=2, max_length=20)
-    country: str = Field(default="PE", pattern=r"^[A-Za-z]{2}$")
-    # Namecheap format: +NNN.NNNNNNNNNN (e.g. +51.987654321)
-    phone: str = Field(pattern=r"^\+\d{1,3}\.\d{4,14}$")
-    email: EmailStr
 
 
 class DomainOrderCreate(BaseModel):

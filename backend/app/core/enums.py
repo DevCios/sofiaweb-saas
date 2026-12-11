@@ -44,6 +44,14 @@ class OrderType(str, Enum):
     DOMAIN = "DOMAIN"
 
 
+class SiteDomainMode(str, Enum):
+    """Where a plan's website and email live."""
+
+    GONPE_SUBDOMAIN = "GONPE_SUBDOMAIN"  # minegocio.gon.pe
+    REGISTER_DOMAIN = "REGISTER_DOMAIN"  # new domain bought in the same order
+    EXTERNAL_DOMAIN = "EXTERNAL_DOMAIN"  # customer's own domain, delegated to our nameservers
+
+
 class DomainStatus(str, Enum):
     PENDING_PAYMENT = "PENDING_PAYMENT"
     PAID = "PAID"  # paid, waiting for the registration worker

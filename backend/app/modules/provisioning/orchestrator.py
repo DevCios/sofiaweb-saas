@@ -16,6 +16,7 @@ from app.core.enums import (
     OrderStatus,
     ProvisioningJobStatus,
     ServiceStatus,
+    SiteDomainMode,
     SubdomainStatus,
     SubscriptionStatus,
 )
@@ -38,6 +39,7 @@ from app.models.subdomain import Subdomain
 from app.models.user import User
 from app.modules.audit.service import record_audit
 from app.modules.provisioning.providers import ProvisioningProviders
+from app.modules.site_domains.service import ensure_site_zone, site_ready_for_provisioning
 from app.modules.wizard.service import extract_plan_limits
 from app.modules.wordpress_releases.service import (
     get_active_base_plugin_slugs,
@@ -184,10 +186,13 @@ async def execute_provisioning_job(
 
     async def get_subdomain() -> Subdomain:
         if "subdomain" not in ctx:
-            label = order.subdomain_fqdn.split(".")[0]
-            sub = (
-                await db.execute(select(Subdomain).where(Subdomain.label == label))
-            ).scalar_one_or_none()
+            if order.subdomain_id is not None:
+                stmt = select(Subdomain).where(Subdomain.id == order.subdomain_id)
+            elif order.domain_mode == SiteDomainMode.GONPE_SUBDOMAIN:
+                stmt = select(Subdomain).where(Subdomain.label == order.subdomain_fqdn.split(".")[0])
+            else:
+                stmt = select(Subdomain).where(Subdomain.fqdn == order.subdomain_fqdn)
+            sub = (await db.execute(stmt)).scalar_one_or_none()
             if not sub:
                 raise RuntimeError(f"Subdominio {order.subdomain_fqdn} no encontrado en BD.")
             ctx["subdomain"] = sub
@@ -214,6 +219,11 @@ async def execute_provisioning_job(
 
     async def get_zone() -> DnsZone:
         if "zone" not in ctx:
+            sd = await get_subdomain()
+            if sd.domain_mode != SiteDomainMode.GONPE_SUBDOMAIN:
+                # A full domain has its own zone (created when delegation is checked).
+                ctx["zone"] = await ensure_site_zone(db, providers.powerdns, sd)
+                return ctx["zone"]
             zname = providers.powerdns.config.canonical_zone
             zone = (
                 await db.execute(select(DnsZone).where(DnsZone.zone_name == zname))
@@ -274,6 +284,12 @@ async def execute_provisioning_job(
                 )
             if not wizard or wizard.confirmed_at is None:
                 raise RuntimeError("Bloqueado: el wizard del cliente no ha sido confirmado.")
+            sd = await get_subdomain()
+            if not site_ready_for_provisioning(sd):
+                ns = ", ".join(n.rstrip(".") for n in providers.powerdns.config.platform_nameservers)
+                raise RuntimeError(
+                    f"Bloqueado: el dominio {sd.fqdn} aún no apunta a los servidores DNS de la plataforma ({ns})."
+                )
             return {"payment_id": str(approved_pay.id), "wizard_id": str(wizard.id)}
 
         if step_name == "confirm_subdomain_ownership":
@@ -292,9 +308,13 @@ async def execute_provisioning_job(
             records: list[dict[str, Any]] = []
             db_records: list[tuple[str, DnsRecordType, str]] = []
             if limits.includes_hosting:
-                records.append({"name": fqdn, "record_type": "A", "content": vps2_ip, "ttl": 300})
-                db_records.append((fqdn, DnsRecordType.A, vps2_ip))
-                created.append(f"A {fqdn} -> {vps2_ip}")
+                web_names = [fqdn]
+                if sd.domain_mode != SiteDomainMode.GONPE_SUBDOMAIN:
+                    web_names.append(f"www.{fqdn}")  # full domains are also reached as www.
+                for web_name in web_names:
+                    records.append({"name": web_name, "record_type": "A", "content": vps2_ip, "ttl": 300})
+                    db_records.append((web_name, DnsRecordType.A, vps2_ip))
+                    created.append(f"A {web_name} -> {vps2_ip}")
 
             if limits.includes_email:
                 mail_host = canonical_fqdn(providers.powerdns.config.MAIL_PRIMARY_HOSTNAME)
@@ -313,7 +333,7 @@ async def execute_provisioning_job(
                 db_records.append((dmarc_name, DnsRecordType.TXT, dmarc_val))
                 created.extend([f"MX {fqdn}", f"TXT(SPF) {fqdn}", f"TXT(DMARC) {dmarc_name}"])
             if records:
-                saved_records = await providers.powerdns.upsert_records(records)
+                saved_records = await providers.powerdns.upsert_records(records, zone=zone.zone_name)
                 for (name, record_type, _), saved in zip(db_records, saved_records, strict=True):
                     await _upsert_dns_record_row(
                         db,
@@ -580,7 +600,7 @@ async def execute_provisioning_job(
 
             dkim_name = f"{ed.dkim_selector}._domainkey.{fqdn}"
             rec = await providers.powerdns.upsert_record(
-                name=dkim_name, record_type="TXT", content=dkim_txt, ttl=300
+                name=dkim_name, record_type="TXT", content=dkim_txt, ttl=300, zone=zone.zone_name
             )
             await _upsert_dns_record_row(
                 db,
@@ -597,19 +617,29 @@ async def execute_provisioning_job(
             hs = await get_hosting_service()
             # Wait for public DNS (1.1.1.1 + 8.8.8.8) to serve A <fqdn> -> VPS2 IP before ACME
             # so Let's Encrypt/ZeroSSL never hits or caches a premature NXDOMAIN.
-            await providers.powerdns.wait_for_public_a_record(
+            resolved = await providers.powerdns.wait_for_public_a_record(
                 fqdn=fqdn,
                 expected_ip=providers.powerdns.config.VPS2_PUBLIC_IPV4,
             )
+            sd = await get_subdomain()
+            if not resolved and sd.domain_mode != SiteDomainMode.GONPE_SUBDOMAIN:
+                # A customer domain may still point elsewhere; do not burn ACME attempts.
+                raise RuntimeError(
+                    f"El DNS público aún no muestra {fqdn} apuntando al servidor; se reintentará el SSL."
+                )
             await providers.cyberpanel.issue_ssl(domain_name=fqdn)
             hs.ssl_status = "ACTIVE"
             hs.ssl_expires_at = utc_now() + timedelta(days=90)
             return {"ssl_status": "ACTIVE"}
 
         if step_name == "verify_dns_records":
+            sd = await get_subdomain()
+            zone = await get_zone()
             expected: list[tuple[str, str]] = []
             if limits.includes_hosting:
                 expected.append((fqdn, "A"))
+                if sd.domain_mode != SiteDomainMode.GONPE_SUBDOMAIN:
+                    expected.append((f"www.{fqdn}", "A"))
             if limits.includes_email:
                 _es, ed = await get_email_service_and_domain()
                 expected.extend(
@@ -620,7 +650,7 @@ async def execute_provisioning_job(
                         (f"{ed.dkim_selector}._domainkey.{fqdn}", "TXT"),
                     ]
                 )
-            check = await providers.powerdns.verify_records_exist(expected)
+            check = await providers.powerdns.verify_records_exist(expected, zone=zone.zone_name)
             if not check["verified"]:
                 raise RuntimeError(f"Registros DNS faltantes en verificación: {check['missing']}")
             if limits.includes_email:

@@ -15,16 +15,28 @@ class ProvisioningProviders:
     mailu: MailuClient
 
 
-def get_provisioning_providers() -> ProvisioningProviders:
+DnsClient = PowerDnsClient | LinodeDNSClient
+
+
+def get_dns_client() -> DnsClient:
+    """The authoritative DNS the platform writes to (DNS_PROVIDER)."""
     dns_provider = get_linode_dns_config().DNS_PROVIDER
     if dns_provider == "linode":
-        dns_client: PowerDnsClient | LinodeDNSClient = LinodeDNSClient()
-    elif dns_provider == "powerdns":
-        dns_client = PowerDnsClient()
-    else:
-        raise ValueError("DNS_PROVIDER debe ser 'linode' o 'powerdns'.")
+        return LinodeDNSClient()
+    if dns_provider == "powerdns":
+        return PowerDnsClient()
+    raise ValueError("DNS_PROVIDER debe ser 'linode' o 'powerdns'.")
+
+
+def dns_client_configured(client: DnsClient) -> bool:
+    if isinstance(client, LinodeDNSClient):
+        return bool(client.config.LINODE_API_TOKEN.strip())
+    return bool(client.config.POWERDNS_API_KEY.strip())
+
+
+def get_provisioning_providers() -> ProvisioningProviders:
     return ProvisioningProviders(
-        powerdns=dns_client,
+        powerdns=get_dns_client(),
         cyberpanel=CyberPanelClient(),
         wordpress=WordPressClient(),
         mailu=MailuClient(),

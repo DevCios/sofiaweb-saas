@@ -16,7 +16,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from app.core.enums import OrderStatus, OrderType, SubscriptionStatus
+from app.core.enums import OrderStatus, OrderType, SiteDomainMode, SubscriptionStatus
 from app.db.base import Base, SoftDeleteMixin, TimestampMixin, UUIDPrimaryKeyMixin
 
 
@@ -30,6 +30,13 @@ class Order(UUIDPrimaryKeyMixin, TimestampMixin, SoftDeleteMixin, Base):
         server_default=OrderType.PLAN.value,
         nullable=False,
         index=True,
+    )
+    # For PLAN orders: gon.pe subdomain, a domain bought with the plan, or the customer's own domain.
+    domain_mode: Mapped[SiteDomainMode] = mapped_column(
+        SAEnum(SiteDomainMode, name="site_domain_mode", native_enum=False),
+        default=SiteDomainMode.GONPE_SUBDOMAIN,
+        server_default=SiteDomainMode.GONPE_SUBDOMAIN.value,
+        nullable=False,
     )
     customer_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True),

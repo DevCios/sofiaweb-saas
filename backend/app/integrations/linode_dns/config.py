@@ -17,10 +17,25 @@ class LinodeDNSConfig(BaseSettings):
     MAIL_PRIMARY_HOSTNAME: str = "mail.gon.pe."
     DMARC_RUA_EMAIL: str = "dmarc@gon.pe"
     LINODE_DNS_TIMEOUT_SECONDS: float = 20.0
+    # SOA contact for customer domain zones created in Linode.
+    LINODE_SOA_EMAIL: str = "hostmaster@gon.pe"
+    # Nameservers customer domains are delegated to (comma separated; empty = Linode's).
+    PLATFORM_NAMESERVERS: str = ""
 
     @property
     def base_url(self) -> str:
         return self.LINODE_API_URL.rstrip("/")
+
+    @property
+    def platform_nameservers(self) -> list[str]:
+        """Canonical (trailing dot, lower case) platform nameservers."""
+        default = "ns1.linode.com,ns2.linode.com,ns3.linode.com,ns4.linode.com,ns5.linode.com"
+        out: list[str] = []
+        for raw in (self.PLATFORM_NAMESERVERS.strip() or default).split(","):
+            ns = raw.strip().lower().rstrip(".")
+            if ns:
+                out.append(f"{ns}.")
+        return out
 
     @property
     def canonical_zone(self) -> str:

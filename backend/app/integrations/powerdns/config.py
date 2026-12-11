@@ -14,10 +14,22 @@ class PowerDnsConfig(BaseSettings):
     MAIL_PRIMARY_HOSTNAME: str = "mail.gon.pe."
     DMARC_RUA_EMAIL: str = "dmarc@gon.pe"
     POWERDNS_TIMEOUT_SECONDS: float = 15.0
+    # Nameservers customer domains are delegated to (comma separated; empty = default).
+    PLATFORM_NAMESERVERS: str = ""
 
     @property
     def base_url(self) -> str:
         return self.POWERDNS_API_URL.rstrip("/")
+
+    @property
+    def platform_nameservers(self) -> list[str]:
+        """Canonical (trailing dot, lower case) platform nameservers."""
+        out: list[str] = []
+        for raw in (self.PLATFORM_NAMESERVERS.strip() or "ns1.gon.pe,ns2.gon.pe").split(","):
+            ns = raw.strip().lower().rstrip(".")
+            if ns:
+                out.append(f"{ns}.")
+        return out
 
     @property
     def canonical_zone(self) -> str:

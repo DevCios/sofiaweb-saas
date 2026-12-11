@@ -3,7 +3,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.core.enums import ReservationStatus, SubdomainStatus
+from app.core.enums import ReservationStatus, SiteDomainMode, SubdomainStatus
 
 
 class SubdomainCheckRequest(BaseModel):
@@ -41,10 +41,14 @@ class SubdomainOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: UUID
-    label: str
+    label: str | None  # NULL for full domains (minegocio.com)
     fqdn: str
+    domain_mode: SiteDomainMode
     customer_id: UUID | None
     status: SubdomainStatus
+    delegation_verified_at: datetime | None
+    delegation_checked_at: datetime | None
+    delegation_last_result: str | None
     created_at: datetime
     updated_at: datetime
 
