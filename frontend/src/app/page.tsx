@@ -13,7 +13,6 @@ import {
   Mail,
   Search,
   Server,
-  Sparkles,
   XCircle,
 } from "lucide-react";
 
@@ -41,6 +40,26 @@ const MODE_TABS: { mode: SiteDomainMode; title: string; hint: string; emailHint?
     emailHint: "Tus DNS se quedan donde están",
   },
 ];
+
+const PREVIEW_EXAMPLES: Record<SiteDomainMode, [string, string][]> = {
+  GONPE_SUBDOMAIN: [["ferreteria", ".gon.pe"], ["restaurante", ".gon.pe"], ["consultorio", ".gon.pe"]],
+  REGISTER_DOMAIN: [["mibodega", ".com"], ["dentalsonrisa", ".pe"], ["tallerruiz", ".com"]],
+  EXTERNAL_DOMAIN: [["estudiocontable", ".pe"], ["panaderialuz", ".com"], ["mibodega", ".pe"]],
+  EXTERNAL_EMAIL: [["estudiocontable", ".pe"]],
+};
+
+/** Splits what the customer typed into [name, suffix] for the hero; null when empty. */
+function previewParts(mode: SiteDomainMode, raw: string): [string, string] | null {
+  const value = raw.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/^www\./, "").split("/")[0];
+  if (!value) return null;
+  if (mode === "GONPE_SUBDOMAIN") {
+    const label = value.replace(/\.gon\.pe$/, "").replace(/[^a-z0-9-]/g, "");
+    return label ? [label, ".gon.pe"] : null;
+  }
+  const dot = value.indexOf(".");
+  if (dot <= 0) return [value, mode === "REGISTER_DOMAIN" ? ".com" : ""];
+  return [value.slice(0, dot), value.slice(dot)];
+}
 
 /** Plans that include email but no website. */
 function isEmailOnly(plan: Plan): boolean {
@@ -102,6 +121,22 @@ function HomeContent() {
     const emailPlans = plans.filter(isEmailOnly);
     return emailPlans.length > 0 ? emailPlans : plans;
   }, [plans, service]);
+
+  // Hero headline: what the customer typed, or a cycling example while the field is empty.
+  const examples = PREVIEW_EXAMPLES[mode];
+  const [exampleIndex, setExampleIndex] = useState(0);
+  const typedPreview = previewParts(
+    mode,
+    mode === "GONPE_SUBDOMAIN" ? subdomainInput : mode === "REGISTER_DOMAIN" ? domainInput : ownDomainInput,
+  );
+  const previewIsExample = typedPreview === null;
+  const [previewName, previewSuffix] = typedPreview ?? examples[exampleIndex % examples.length];
+  const previewKey = `${mode}-${exampleIndex}`;
+  useEffect(() => {
+    if (!previewIsExample) return;
+    const id = window.setInterval(() => setExampleIndex((i) => i + 1), 2600);
+    return () => window.clearInterval(id);
+  }, [previewIsExample]);
 
   const siteName =
     mode === "GONPE_SUBDOMAIN"
@@ -252,26 +287,71 @@ function HomeContent() {
     <div className="min-h-screen flex flex-col">
       <Navbar />
 
-      {/* Hero */}
-      <section className="relative overflow-hidden bg-gradient-to-b from-white via-indigo-50/40 to-slate-50 pt-14 pb-16">
-        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 text-center">
-          <div className="inline-flex items-center gap-2 rounded-full border border-indigo-200 bg-indigo-50 px-3.5 py-1 text-xs font-semibold text-indigo-700 mb-6">
-            <Sparkles className="h-3.5 w-3.5" />
-            Web, correo y SSL configurados automáticamente
+      {/* Hero: the headline is the customer's own address, live from the search field. */}
+      <section className="border-b border-slate-200 bg-white">
+        <div className="mx-auto grid max-w-7xl gap-10 px-4 pb-14 pt-10 sm:px-6 lg:grid-cols-12 lg:gap-14 lg:px-8 lg:pb-20 lg:pt-16">
+          <div className="lg:col-span-6 lg:pt-6">
+            <h1 className="@container">
+              <span className="sr-only">
+                Página web y correo empresarial con la dirección de tu negocio
+              </span>
+              <span aria-hidden="true" className="block text-xl font-medium text-slate-600 sm:text-2xl">
+                {service === "correo" ? "Tu correo empresarial en" : "Tu negocio en internet, en"}
+              </span>
+              <span
+                aria-hidden="true"
+                key={previewIsExample ? previewKey : "typed"}
+                // Sized so the whole address fits on one line of the column; very long
+                // names fall back to a readable minimum and wrap.
+                style={{
+                  fontSize: `clamp(1.75rem, calc(100cqw / ${Math.max(previewName.length + previewSuffix.length, 8) * 0.56}), 4.75rem)`,
+                }}
+                className={`mt-2 block font-bold leading-[1.05] tracking-[-0.035em] text-ink [overflow-wrap:anywhere] ${
+                  previewIsExample ? "address-swap" : ""
+                }`}
+              >
+                <span className="underline decoration-marigold decoration-[0.14em] underline-offset-[0.16em] [text-decoration-skip-ink:none]">
+                  {previewName}
+                </span>
+                <span className="text-slate-400">{previewSuffix}</span>
+              </span>
+            </h1>
+            <p aria-hidden="true" className="mt-6 flex items-center gap-2.5 text-base text-slate-700 sm:text-lg">
+              <Mail className="h-5 w-5 shrink-0 text-indigo-600" />
+              <span className="[overflow-wrap:anywhere]">
+                {service === "correo" ? "Escribe desde " : "y tus correos llegan a "}
+                <strong className="font-semibold text-ink">
+                  ventas@{previewName}
+                  {previewSuffix}
+                </strong>
+              </span>
+            </p>
+            <p className="mt-6 hidden max-w-xl text-base leading-relaxed text-slate-600 sm:block">
+              {service === "correo"
+                ? "Buzones con tu dominio, listos para Gmail, Outlook o el celular. Tu web se queda donde está."
+                : "Escribe el nombre de tu negocio. Nosotros instalamos la web, el correo y el candado de seguridad; tú solo pagas en soles."}
+            </p>
+            <dl className="mt-8 hidden max-w-lg grid-cols-3 sm:grid gap-4 border-t border-slate-200 pt-5 text-sm">
+              <div>
+                <dt className="text-slate-500">Listo en</dt>
+                <dd className="mt-0.5 font-semibold text-ink">minutos</dd>
+              </div>
+              <div>
+                <dt className="text-slate-500">Pagas en</dt>
+                <dd className="mt-0.5 font-semibold text-ink">soles</dd>
+              </div>
+              <div>
+                <dt className="text-slate-500">SSL</dt>
+                <dd className="mt-0.5 font-semibold text-ink">incluido</dd>
+              </div>
+            </dl>
           </div>
-          <h1 className="mx-auto max-w-4xl text-4xl font-extrabold tracking-tight text-slate-900 sm:text-5xl lg:text-6xl">
-            Tu página web y correo empresarial{" "}
-            <span className="text-indigo-600">en un solo lugar</span>
-          </h1>
-          <p className="mx-auto mt-5 max-w-2xl text-lg text-slate-600">
-            Elige tu plan, contrata tus servicios y administra todo desde un solo lugar, fácil y
-            seguro.
-          </p>
 
-          {/* Step 2: Subdomain Search & Temp Reservation */}
+          <div className="lg:col-span-6">
+          {/* Search, temporary reservation and plan choice */}
           <div
             id="subdominio"
-            className="mx-auto mt-10 max-w-2xl scroll-mt-24 rounded-2xl border border-slate-200 bg-white p-5 shadow-lg shadow-slate-200/60"
+            className="scroll-mt-24 rounded-2xl border border-slate-300/80 bg-white p-5 sm:p-6 lg:shadow-[0_24px_48px_-32px_rgba(22,22,58,0.35)]"
           >
             <div
               role="radiogroup"
@@ -302,7 +382,7 @@ function HomeContent() {
                 </button>
               ))}
             </div>
-            <p className="text-left text-xs font-semibold uppercase tracking-wider text-slate-500 mb-2">
+            <p className="mb-2 text-left text-sm font-semibold text-ink">
               {service === "correo" ? "¿Con qué dominio usarás tu correo?" : "¿Dónde estará tu página web?"}
             </p>
             <div role="tablist" aria-label="Tipo de dominio" className="mb-4 grid grid-cols-3 gap-2">
@@ -550,7 +630,7 @@ function HomeContent() {
 
             {siteName && (
               <div className="mt-5 rounded-xl border border-slate-200 bg-slate-50 p-4 text-left">
-                <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                <p className="text-sm font-semibold text-ink">
                   Elige tu plan
                 </p>
                 {visiblePlans.length === 0 ? (
@@ -616,13 +696,14 @@ function HomeContent() {
               Busca y compra tu dominio
             </Link>
           </p>
+          </div>
         </div>
       </section>
 
       {/* Step 1: 4 Commercial Plans */}
       <section id="planes" className="mx-auto w-full max-w-7xl px-4 py-16 sm:px-6 lg:px-8">
-        <div className="text-center max-w-2xl mx-auto mb-12">
-          <h2 className="text-3xl font-bold tracking-tight text-slate-900">
+        <div className="mb-10 max-w-2xl">
+          <h2 className="text-2xl font-bold tracking-tight text-ink sm:text-3xl">
             Planes claros, en soles
           </h2>
           <p className="mt-2 text-slate-600">
@@ -657,10 +738,10 @@ function HomeContent() {
                   key={plan.id}
                   className={`relative flex flex-col rounded-2xl border bg-white p-6 transition ${
                     isSelected
-                      ? "border-indigo-600 ring-2 ring-indigo-600/20 shadow-lg"
+                      ? "border-indigo-600 ring-2 ring-indigo-600/20"
                       : plan.is_featured
-                        ? "border-indigo-300 shadow-md"
-                        : "border-slate-200 shadow-sm hover:border-slate-300"
+                        ? "border-ink"
+                        : "border-slate-200 hover:border-slate-300"
                   }`}
                 >
                   {plan.is_featured && (
@@ -732,10 +813,10 @@ function HomeContent() {
       {/* How it works */}
       <section id="como-funciona" className="border-t border-slate-200 bg-white py-16">
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-          <h2 className="text-center text-2xl font-bold text-slate-900 mb-10">
-            Así de simple
+          <h2 className="text-2xl font-bold tracking-tight text-ink sm:text-3xl">
+            De la idea a tu web, en cuatro pasos
           </h2>
-          <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
+          <ol className="mt-10 grid gap-x-10 gap-y-8 sm:grid-cols-2 lg:grid-cols-4">
             {[
               {
                 step: "01",
@@ -762,16 +843,13 @@ function HomeContent() {
                 icon: Server,
               },
             ].map((item) => (
-              <div
-                key={item.step}
-                className="rounded-2xl border border-slate-200 bg-slate-50/70 p-6"
-              >
-                <span className="text-xs font-bold text-indigo-600">PASO {item.step}</span>
-                <h3 className="mt-2 text-base font-bold text-slate-900">{item.title}</h3>
-                <p className="mt-2 text-sm text-slate-600">{item.desc}</p>
-              </div>
+              <li key={item.step} className="border-t-2 border-ink pt-4">
+                <span className="text-4xl font-bold tracking-tight text-indigo-600">{item.step}</span>
+                <h3 className="mt-3 text-base font-bold text-ink">{item.title}</h3>
+                <p className="mt-1.5 text-sm leading-relaxed text-slate-600">{item.desc}</p>
+              </li>
             ))}
-          </div>
+          </ol>
         </div>
       </section>
 

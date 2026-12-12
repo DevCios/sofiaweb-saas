@@ -1,9 +1,13 @@
 import type { Metadata } from "next";
-import { Inter } from "next/font/google";
+import { Schibsted_Grotesk } from "next/font/google";
 import { BrandingProvider } from "@/components/BrandingProvider";
 import "./globals.css";
 
-const inter = Inter({ subsets: ["latin"], display: "swap", variable: "--font-inter" });
+const schibsted = Schibsted_Grotesk({
+  subsets: ["latin"],
+  display: "swap",
+  variable: "--font-schibsted",
+});
 
 export const metadata: Metadata = {
   title: "GON.PE — Página web, dominio y correo empresarial",
@@ -17,8 +21,8 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="es" className={inter.variable}>
-      <body className="min-h-screen antialiased bg-slate-50 text-slate-900">
+    <html lang="es" className={schibsted.variable}>
+      <body className="min-h-screen antialiased bg-mist text-ink">
         <BrandingProvider>{children}</BrandingProvider>
       </body>
     </html>
