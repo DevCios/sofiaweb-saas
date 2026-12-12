@@ -7,6 +7,7 @@ from app.core.rate_limit import SecurityAndRateLimitMiddleware
 from app.modules.auth.router import router as auth_router
 from app.modules.customers.router import router as customers_router
 from app.modules.domains.router import router as domains_router
+from app.modules.email.router import router as email_router
 from app.modules.operations.router import router as operations_router
 from app.modules.orders.router import router as orders_router
 from app.modules.payments.router import router as payments_router
@@ -57,6 +58,7 @@ def create_app() -> FastAPI:
     app.include_router(payments_router, prefix=prefix)
     app.include_router(wizard_router, prefix=prefix)
     app.include_router(provisioning_router, prefix=prefix)
+    app.include_router(email_router, prefix=prefix)
     app.include_router(operations_router, prefix=prefix)
     app.include_router(wordpress_releases_router, prefix=prefix)
 

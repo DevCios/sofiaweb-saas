@@ -14,6 +14,7 @@ const NAV_LINKS = [
   { href: "/#planes", label: "Planes" },
   { href: "/#subdominio", label: "Dominio .gon.pe" },
   { href: "/dominios", label: "Dominios" },
+  { href: "/?servicio=correo#subdominio", label: "Correo empresarial" },
   { href: "/#como-funciona", label: "Cómo funciona" },
 ];
 

@@ -302,6 +302,9 @@ async def execute_provisioning_job(
 
         if step_name == "create_base_dns_records":
             sd = await get_subdomain()
+            if sd.domain_mode == SiteDomainMode.EXTERNAL_EMAIL:
+                # The customer keeps their DNS and adds our mail records themselves.
+                return {"records": [], "dns": "customer"}
             zone = await get_zone()
             created: list[str] = []
             vps2_ip = providers.powerdns.config.VPS2_PUBLIC_IPV4
@@ -589,7 +592,6 @@ async def execute_provisioning_job(
 
         if step_name == "publish_dkim_and_email_dns":
             sd = await get_subdomain()
-            zone = await get_zone()
             _es, ed = await get_email_service_and_domain()
             await providers.mailu.generate_dkim(fqdn)
             dom_info = await providers.mailu.get_domain(fqdn)
@@ -599,6 +601,11 @@ async def execute_provisioning_job(
             dkim_txt = _normalize_mailu_dkim_txt(str(dkim_record))
 
             dkim_name = f"{ed.dkim_selector}._domainkey.{fqdn}"
+            if sd.domain_mode == SiteDomainMode.EXTERNAL_EMAIL:
+                # Shown to the customer to copy into their own DNS.
+                ed.dkim_public_key = dkim_txt
+                return {"dkim_record_name": dkim_name, "dns": "customer"}
+            zone = await get_zone()
             rec = await providers.powerdns.upsert_record(
                 name=dkim_name, record_type="TXT", content=dkim_txt, ttl=300, zone=zone.zone_name
             )
@@ -634,6 +641,9 @@ async def execute_provisioning_job(
 
         if step_name == "verify_dns_records":
             sd = await get_subdomain()
+            if sd.domain_mode == SiteDomainMode.EXTERNAL_EMAIL:
+                # Checked later in public DNS (email_dns), once the customer adds the records.
+                return {"verified": False, "dns": "customer"}
             zone = await get_zone()
             expected: list[tuple[str, str]] = []
             if limits.includes_hosting:
@@ -655,6 +665,7 @@ async def execute_provisioning_job(
                 raise RuntimeError(f"Registros DNS faltantes en verificación: {check['missing']}")
             if limits.includes_email:
                 _es, ed = await get_email_service_and_domain()
+                ed.mx_verified = True
                 ed.spf_verified = True
                 ed.dkim_verified = True
                 ed.dmarc_verified = True

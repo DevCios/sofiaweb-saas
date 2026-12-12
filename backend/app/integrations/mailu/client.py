@@ -146,3 +146,12 @@ class MailuClient:
 
     async def get_user(self, email: str) -> dict[str, Any]:
         return await self._request("GET", f"/user/{email}")
+
+    async def delete_user(self, email: str) -> dict[str, Any]:
+        """Deletes a mailbox and its mail. A mailbox already gone counts as deleted."""
+        try:
+            return await self._request("DELETE", f"/user/{email}")
+        except MailuAPIError as exc:
+            if exc.status_code == 404:
+                return {"status": "not_found"}
+            raise

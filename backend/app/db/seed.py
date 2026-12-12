@@ -21,7 +21,7 @@ INITIAL_PLANS: list[dict] = [
     {
         "code": "GON_CORREO",
         "name": "Correo Empresarial",
-        "tagline": "Identidad profesional con tu propio subdominio gon.pe",
+        "tagline": "Correo profesional con tu propio dominio o uno .gon.pe",
         "description": "Ideal para profesionales y negocios que necesitan correos corporativos seguros sin hosting web.",
         "plan_type": PlanType.EMAIL,
         "billing_cycle": BillingCycle.MONTHLY,

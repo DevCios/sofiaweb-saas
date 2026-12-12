@@ -254,6 +254,16 @@ class NamecheapClient:
             non_real_time=_bool(el.get("NonRealTimeDomain")),
         )
 
+    async def set_custom_nameservers(self, domain: str, nameservers: list[str]) -> bool:
+        """Point a domain in our account at `nameservers` (namecheap.domains.dns.setCustom)."""
+        sld, tld = split_domain(domain)
+        root = await self._call(
+            "namecheap.domains.dns.setCustom",
+            {"SLD": sld, "TLD": tld, "Nameservers": ",".join(ns.rstrip(".") for ns in nameservers)},
+        )
+        el = _find(root, "DomainDNSSetCustomResult")
+        return el is not None and _bool(el.get("Updated"))
+
     async def get_domain_info(self, domain: str) -> DomainInfo:
         root = await self._call("namecheap.domains.getInfo", {"DomainName": domain})
         el = _find(root, "DomainGetInfoResult")

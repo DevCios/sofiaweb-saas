@@ -21,6 +21,7 @@ const SITE_LABEL: Record<SiteDomainMode, string> = {
   GONPE_SUBDOMAIN: "Dominio .gon.pe reservado",
   REGISTER_DOMAIN: "Dominio nuevo (1 año)",
   EXTERNAL_DOMAIN: "Tu dominio",
+  EXTERNAL_EMAIL: "Tu dominio (solo correo)",
 };
 
 export default function CheckoutPage() {
@@ -144,14 +145,23 @@ export default function CheckoutPage() {
                 <div>
                   <p className="font-semibold">Pago procesado oficialmente por PAY SOFIA</p>
                   <p className="mt-1">
-                    Al hacer clic abajo serás redirigido al checkout seguro de PAY SOFIA. Una vez
-                    confirmado el pago vía API, podrás elegir WordPress o subir tu sitio estático y configurar tu correo.
+                    Al hacer clic abajo serás redirigido al checkout seguro de PAY SOFIA.{" "}
+                    {order.domain_mode === "EXTERNAL_EMAIL"
+                      ? "Una vez confirmado el pago, podrás crear tus buzones de correo."
+                      : "Una vez confirmado el pago, podrás elegir WordPress o subir tu sitio estático y configurar tu correo."}
                   </p>
                   {order.domain_mode === "EXTERNAL_DOMAIN" && (
                     <p className="mt-2">
                       Después del pago verás en <strong>Mi Panel → Mis dominios</strong> los
                       servidores DNS que debes poner en el proveedor de tu dominio. La instalación
                       empieza en cuanto tu dominio apunte a ellos.
+                    </p>
+                  )}
+                  {order.domain_mode === "EXTERNAL_EMAIL" && (
+                    <p className="mt-2">
+                      Después del pago verás en <strong>Mi Panel → Mis correos</strong> los 4
+                      registros DNS que debes agregar donde administras tu dominio. Tu página web
+                      sigue funcionando donde está.
                     </p>
                   )}
                   {order.domain_mode === "REGISTER_DOMAIN" && (
@@ -223,6 +233,18 @@ export default function CheckoutPage() {
                     (Namecheap, GoDaddy, Hostinger, etc.) para cambiar sus servidores DNS después
                     del pago. Si ese dominio ya tiene correo o una web funcionando, dejarán de
                     funcionar allá cuando hagas el cambio.
+                  </p>
+                </div>
+              )}
+
+              {mode === "EXTERNAL_EMAIL" && (
+                <div className="mt-5 flex items-start gap-3 rounded-xl border border-sky-200 bg-sky-50 p-4 text-xs text-sky-900">
+                  <Globe className="h-5 w-5 shrink-0 text-sky-600" />
+                  <p>
+                    Tus DNS se quedan donde están. Después del pago te daremos 4 registros
+                    (MX, SPF, DKIM y DMARC) para copiar en el panel de{" "}
+                    <strong>{draft.subdomainFqdn}</strong>. Si hoy recibes correo en otro
+                    servicio, al cambiar el MX empezarás a recibirlo aquí.
                   </p>
                 </div>
               )}

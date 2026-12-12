@@ -10,7 +10,7 @@ from app.api.deps import (
     get_current_user,
     require_roles,
 )
-from app.core.enums import UserRole
+from app.core.enums import SiteDomainMode, UserRole
 from app.db.session import get_db
 from app.models.operations import ProvisioningJob, ProvisioningJobStep
 from app.models.order import Order, Subscription
@@ -96,14 +96,15 @@ async def get_my_services(
     # Email services + domain + mailboxes + aliases
     es_rows = (
         await db.execute(
-            select(EmailService, EmailDomain)
+            select(EmailService, EmailDomain, Subdomain.domain_mode)
             .join(EmailDomain, EmailDomain.email_service_id == EmailService.id)
+            .join(Subdomain, Subdomain.id == EmailService.subdomain_id)
             .where(EmailService.customer_id == customer.id, EmailService.deleted_at.is_(None))
             .order_by(EmailService.created_at.desc())
         )
     ).all()
     email_out: list[EmailServiceOut] = []
-    for es, ed in es_rows:
+    for es, ed, site_mode in es_rows:
         mbs = (
             await db.execute(
                 select(Mailbox)
@@ -133,6 +134,9 @@ async def get_my_services(
                 spf_verified=ed.spf_verified,
                 dkim_verified=ed.dkim_verified,
                 dmarc_verified=ed.dmarc_verified,
+                mx_verified=ed.mx_verified,
+                dns_managed=site_mode != SiteDomainMode.EXTERNAL_EMAIL,
+                max_aliases=es.max_aliases,
                 mailboxes=[MailboxOut.model_validate(m) for m in mbs],
                 aliases=[EmailAliasOut.model_validate(a) for a in aliases],
                 created_at=es.created_at,

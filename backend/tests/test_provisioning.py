@@ -150,6 +150,12 @@ class FakeVps2Infra:
             email = request.url.path.split("/api/v1/user/", 1)[1]
             return httpx.Response(200, json=self.mailu_users.get(email, {"email": email, "enabled": True}))
 
+        if request.method == "DELETE" and request.url.path.startswith("/api/v1/user/"):
+            email = request.url.path.split("/api/v1/user/", 1)[1]
+            if self.mailu_users.pop(email, None) is None:
+                return httpx.Response(404, json={"message": "not found"})
+            return httpx.Response(200, json={"deleted": email})
+
         if request.method == "POST" and request.url.path == "/api/v1/alias":
             return httpx.Response(201, json=body)
 

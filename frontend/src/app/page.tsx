@@ -1,8 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowRight,
   Check,
@@ -29,11 +29,23 @@ import type {
   SubdomainReservation,
 } from "@/types/api";
 
-const MODE_TABS: { mode: SiteDomainMode; title: string; hint: string }[] = [
+type ServiceKind = "web" | "correo";
+
+const MODE_TABS: { mode: SiteDomainMode; title: string; hint: string; emailHint?: string }[] = [
   { mode: "GONPE_SUBDOMAIN", title: "Dominio .gon.pe", hint: "Incluido en tu plan" },
   { mode: "REGISTER_DOMAIN", title: "Comprar dominio", hint: "minegocio.com + plan" },
-  { mode: "EXTERNAL_DOMAIN", title: "Ya tengo dominio", hint: "Namecheap, GoDaddy, Hostinger…" },
+  {
+    mode: "EXTERNAL_DOMAIN",
+    title: "Ya tengo dominio",
+    hint: "Namecheap, GoDaddy, Hostinger…",
+    emailHint: "Tus DNS se quedan donde están",
+  },
 ];
+
+/** Plans that include email but no website. */
+function isEmailOnly(plan: Plan): boolean {
+  return plan.includes_email && !plan.includes_hosting;
+}
 
 /** Light client-side check; the backend validates for real. */
 function normalizeOwnDomain(raw: string): string | null {
@@ -48,8 +60,20 @@ function normalizeOwnDomain(raw: string): string | null {
 }
 
 export default function HomePage() {
+  return (
+    <Suspense fallback={null}>
+      <HomeContent />
+    </Suspense>
+  );
+}
+
+function HomeContent() {
   const { branding } = useBranding();
   const router = useRouter();
+  const searchParams = useSearchParams();
+  // "Solo correo" (from the menu or ?servicio=correo) shows email-only plans and lets
+  // a domain bought elsewhere keep its DNS.
+  const [service, setService] = useState<ServiceKind>("web");
   const [plans, setPlans] = useState<Plan[]>([]);
   const [loadingPlans, setLoadingPlans] = useState(true);
   const [plansError, setPlansError] = useState<string | null>(null);
@@ -69,6 +93,15 @@ export default function HomePage() {
   const [checkingDomain, setCheckingDomain] = useState(false);
   const [ownDomainInput, setOwnDomainInput] = useState("");
   const [ownDomain, setOwnDomain] = useState<string | null>(null);
+
+  // Own domain + email only: the customer keeps their DNS and adds our mail records.
+  const orderMode: SiteDomainMode =
+    mode === "EXTERNAL_DOMAIN" && service === "correo" ? "EXTERNAL_EMAIL" : mode;
+  const visiblePlans = useMemo(() => {
+    if (service !== "correo") return plans;
+    const emailPlans = plans.filter(isEmailOnly);
+    return emailPlans.length > 0 ? emailPlans : plans;
+  }, [plans, service]);
 
   const siteName =
     mode === "GONPE_SUBDOMAIN"
@@ -94,6 +127,27 @@ export default function HomePage() {
   useEffect(() => {
     loadPlans();
   }, [loadPlans]);
+
+  // ?servicio=correo&dominio=minegocio.com (menu link, "Agregar correo" in the panel).
+  useEffect(() => {
+    const wanted: ServiceKind = searchParams.get("servicio") === "correo" ? "correo" : "web";
+    setService(wanted);
+    const domain = searchParams.get("dominio");
+    if (domain) {
+      const normalized = normalizeOwnDomain(domain);
+      setMode("EXTERNAL_DOMAIN");
+      setOwnDomainInput(domain);
+      setOwnDomain(normalized);
+    }
+  }, [searchParams]);
+
+  // Keep the chosen plan within the plans shown for the current service.
+  useEffect(() => {
+    if (visiblePlans.length === 0) return;
+    if (!selectedPlan || !visiblePlans.some((p) => p.id === selectedPlan.id)) {
+      setSelectedPlan(visiblePlans.find((p) => p.is_featured) || visiblePlans[0]);
+    }
+  }, [visiblePlans, selectedPlan]);
 
   // The sticky bar only shows while the in-card "Continuar al pago" button is off screen,
   // so the customer never sees two payment buttons at once.
@@ -184,7 +238,7 @@ export default function HomePage() {
         domainPricePen: domainQuote.price_pen,
       });
     } else {
-      saveCheckoutDraft({ ...base, domainMode: "EXTERNAL_DOMAIN", subdomainFqdn: siteName });
+      saveCheckoutDraft({ ...base, domainMode: orderMode, subdomainFqdn: siteName });
     }
     const user = getStoredUser();
     if (user) {
@@ -217,10 +271,39 @@ export default function HomePage() {
           {/* Step 2: Subdomain Search & Temp Reservation */}
           <div
             id="subdominio"
-            className="mx-auto mt-10 max-w-2xl rounded-2xl border border-slate-200 bg-white p-5 shadow-lg shadow-slate-200/60"
+            className="mx-auto mt-10 max-w-2xl scroll-mt-24 rounded-2xl border border-slate-200 bg-white p-5 shadow-lg shadow-slate-200/60"
           >
+            <div
+              role="radiogroup"
+              aria-label="Qué quieres contratar"
+              className="mb-4 grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1 text-sm font-semibold"
+            >
+              {(
+                [
+                  { kind: "web", label: "Página web + correo", icon: Globe },
+                  { kind: "correo", label: "Solo correo", icon: Mail },
+                ] as const
+              ).map(({ kind, label, icon: Icon }) => (
+                <button
+                  key={kind}
+                  type="button"
+                  role="radio"
+                  aria-checked={service === kind}
+                  onClick={() => {
+                    setService(kind);
+                    setSubError(null);
+                  }}
+                  className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-2 py-2 transition ${
+                    service === kind ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-700"
+                  }`}
+                >
+                  <Icon className="h-4 w-4 shrink-0" />
+                  {label}
+                </button>
+              ))}
+            </div>
             <p className="text-left text-xs font-semibold uppercase tracking-wider text-slate-500 mb-2">
-              ¿Dónde estará tu página web?
+              {service === "correo" ? "¿Con qué dominio usarás tu correo?" : "¿Dónde estará tu página web?"}
             </p>
             <div role="tablist" aria-label="Tipo de dominio" className="mb-4 grid grid-cols-3 gap-2">
               {MODE_TABS.map((tab) => (
@@ -242,7 +325,9 @@ export default function HomePage() {
                   <span className="block text-xs font-semibold leading-tight text-slate-900 sm:text-sm">
                     {tab.title}
                   </span>
-                  <span className="hidden text-[11px] text-slate-500 sm:block">{tab.hint}</span>
+                  <span className="hidden text-[11px] text-slate-500 sm:block">
+                    {service === "correo" && tab.emailHint ? tab.emailHint : tab.hint}
+                  </span>
                 </button>
               ))}
             </div>
@@ -378,15 +463,19 @@ export default function HomePage() {
                   </button>
                 </form>
                 <p className="mt-2.5 text-left text-xs text-slate-500">
-                  Sigues pagando el dominio donde lo compraste. Después del pago te diremos qué
-                  servidores DNS poner en tu proveedor; un solo cambio y nosotros configuramos web,
-                  correo y SSL.
+                  {service === "correo"
+                    ? "Tu dominio y tu web se quedan donde están. Después del pago te daremos 4 registros DNS para copiar en tu proveedor y tu correo quedará funcionando aquí."
+                    : "Sigues pagando el dominio donde lo compraste. Después del pago te diremos qué servidores DNS poner en tu proveedor; un solo cambio y nosotros configuramos web, correo y SSL."}
                 </p>
                 {ownDomain && (
                   <div className="mt-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-3 text-left text-sm text-indigo-950">
                     <div className="flex items-center gap-2.5">
                       <CheckCircle2 className="h-5 w-5 text-indigo-600 shrink-0" />
-                      <p className="font-semibold">Tu sitio estará en {ownDomain}</p>
+                      <p className="font-semibold">
+                        {service === "correo"
+                          ? `Tu correo será @${ownDomain}`
+                          : `Tu sitio estará en ${ownDomain}`}
+                      </p>
                     </div>
 
                   </div>
@@ -464,11 +553,11 @@ export default function HomePage() {
                 <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
                   Elige tu plan
                 </p>
-                {plans.length === 0 ? (
+                {visiblePlans.length === 0 ? (
                   <p className="mt-2 text-sm text-slate-500">Cargando planes...</p>
                 ) : (
                   <div role="radiogroup" aria-label="Plan" className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
-                    {plans.map((plan) => {
+                    {visiblePlans.map((plan) => {
                       const active = selectedPlan?.id === plan.id;
                       return (
                         <button
@@ -501,7 +590,7 @@ export default function HomePage() {
                         planName={selectedPlan.name}
                         planPrice={selectedPlan.price_pen}
                         billingCycle={selectedPlan.billing_cycle}
-                        mode={mode}
+                        mode={orderMode}
                         siteName={siteName}
                         domainPrice={domainQuote?.price_pen ?? undefined}
                       />
@@ -561,7 +650,7 @@ export default function HomePage() {
           </div>
         ) : (
           <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-4">
-            {plans.map((plan) => {
+            {visiblePlans.map((plan) => {
               const isSelected = selectedPlan?.id === plan.id;
               return (
                 <div

@@ -21,6 +21,7 @@ import {
 
 import { useBranding } from "@/components/BrandingProvider";
 import { Navbar } from "@/components/Navbar";
+import { EmailServiceCard } from "@/components/EmailServiceCard";
 import { ProvisioningProgressCard } from "@/components/ProvisioningProgressCard";
 import { SiteDomainsCard } from "@/components/SiteDomainsCard";
 import { api, getStoredUser } from "@/lib/api";
@@ -102,7 +103,6 @@ export default function ClientDashboardPage() {
     email_services: [],
     provisioning_jobs: [],
   });
-  const [mailboxPasswords, setMailboxPasswords] = useState<Record<string, string>>({});
   const [subData, setSubData] = useState<MySubdomainsResponse>({
     subdomains: [],
     active_reservations: [],
@@ -175,6 +175,9 @@ export default function ClientDashboardPage() {
       .map((s) => s.order_id as string)
   );
 
+  // Domains that already have an email service (no "Agregar correo" for them).
+  const emailDomains = new Set(services.email_services.map((es) => es.domain_name));
+
   const hasActiveProvisioning =
     services.provisioning_jobs.some(
       (j) =>
@@ -213,22 +216,6 @@ export default function ClientDashboardPage() {
       }
     } catch (err) {
       setStatusMessage(err instanceof Error ? err.message : "Error al iniciar pago con PAY SOFIA.");
-    }
-  };
-
-  const handleChangeMailboxPassword = async (mailboxId: string) => {
-    const pw = (mailboxPasswords[mailboxId] || "").trim();
-    if (pw.length < 10) {
-      setStatusMessage("La nueva contraseña debe tener al menos 10 caracteres (Mayús, minús y número).");
-      return;
-    }
-    setStatusMessage(null);
-    try {
-      const res = await api.changeMailboxPassword(mailboxId, pw);
-      setMailboxPasswords((prev) => ({ ...prev, [mailboxId]: "" }));
-      setStatusMessage(`Contraseña actualizada correctamente para ${res.email_address}.`);
-    } catch (err) {
-      setStatusMessage(err instanceof Error ? err.message : "No se pudo actualizar la contraseña.");
     }
   };
 
@@ -483,11 +470,20 @@ export default function ClientDashboardPage() {
                               : st.hint}
                           </p>
                         </div>
-                        <span
-                          className={`self-start rounded-full px-2.5 py-0.5 text-xs font-semibold sm:self-auto ${st.className}`}
-                        >
-                          {st.label}
-                        </span>
+                        <div className="flex items-center gap-2 self-start sm:self-auto">
+                          {d.status === "ACTIVE" && !emailDomains.has(d.domain_name) && (
+                            <Link
+                              href={`/?servicio=correo&dominio=${encodeURIComponent(d.domain_name)}#subdominio`}
+                              className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 px-2.5 py-1 text-xs font-semibold text-indigo-700 hover:bg-indigo-50"
+                            >
+                              <Mail className="h-3.5 w-3.5" />
+                              Agregar correo
+                            </Link>
+                          )}
+                          <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${st.className}`}>
+                            {st.label}
+                          </span>
+                        </div>
                       </li>
                     );
                   })}
@@ -827,70 +823,28 @@ export default function ClientDashboardPage() {
                 </div>
               </div>
               {services.email_services.length === 0 ? (
-                <p className="text-sm text-slate-500">No tienes dominios de correo aprovisionados todavía.</p>
+                <div className="rounded-xl border border-dashed border-slate-300 p-5 text-sm text-slate-600">
+                  <p>Todavía no tienes correo empresarial.</p>
+                  <Link
+                    href="/?servicio=correo#subdominio"
+                    className="mt-3 inline-flex rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700"
+                  >
+                    Contratar correo empresarial
+                  </Link>
+                </div>
               ) : (
                 services.email_services.map((es) => (
-                  <div key={es.id} className="rounded-xl border border-slate-200 p-4 space-y-4">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div>
-                        <p className="font-mono font-bold text-slate-900">@{es.domain_name}</p>
-                        <p className="text-xs text-slate-500">
-                          Límites: {es.hourly_send_limit}/h · {es.daily_send_limit}/día • Reputación:{" "}
-                          {es.reputation_status}
-                        </p>
-                      </div>
-                      <div className="flex gap-1.5 text-[11px] font-semibold">
-                        <span className="rounded bg-emerald-50 px-2 py-0.5 text-emerald-700">
-                          SPF {es.spf_verified ? "✓" : "…"}
-                        </span>
-                        <span className="rounded bg-emerald-50 px-2 py-0.5 text-emerald-700">
-                          DKIM {es.dkim_verified ? "✓" : "…"}
-                        </span>
-                        <span className="rounded bg-emerald-50 px-2 py-0.5 text-emerald-700">
-                          DMARC {es.dmarc_verified ? "✓" : "…"}
-                        </span>
-                      </div>
-                    </div>
-
-                    <div className="space-y-2">
-                      {es.mailboxes.map((mb) => (
-                        <div
-                          key={mb.id}
-                          className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-lg border border-slate-100 bg-slate-50 px-3 py-2 text-xs"
-                        >
-                          <div>
-                            <p className="font-mono font-semibold text-slate-900">
-                              {mb.email_address}
-                            </p>
-                            <p className="text-slate-500">
-                              {mb.used_mb} / {mb.quota_mb} MB • Estado: {mb.status}
-                            </p>
-                          </div>
-                          <div className="flex gap-2">
-                            <input
-                              type="password"
-                              placeholder="Nueva contraseña (mín. 10)"
-                              value={mailboxPasswords[mb.id] || ""}
-                              onChange={(e) =>
-                                setMailboxPasswords((prev) => ({
-                                  ...prev,
-                                  [mb.id]: e.target.value,
-                                }))
-                              }
-                              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs"
-                            />
-                            <button
-                              type="button"
-                              onClick={() => handleChangeMailboxPassword(mb.id)}
-                              className="rounded-lg bg-slate-900 px-3 py-1 text-xs font-semibold text-white hover:bg-slate-800"
-                            >
-                              Cambiar clave
-                            </button>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
+                  <EmailServiceCard
+                    key={es.id}
+                    service={es}
+                    onMessage={setStatusMessage}
+                    onChanged={(updated) =>
+                      setServices((prev) => ({
+                        ...prev,
+                        email_services: prev.email_services.map((s) => (s.id === updated.id ? updated : s)),
+                      }))
+                    }
+                  />
                 ))
               )}
             </div>

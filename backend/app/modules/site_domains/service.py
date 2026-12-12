@@ -3,8 +3,10 @@
 A plan can live on a gon.pe subdomain, on a domain bought in the same order
 (registered at Namecheap pointing to the platform nameservers), or on a domain
 the customer already owns elsewhere and delegates to the platform nameservers.
+An email-only plan can also use the customer's domain while its DNS stays with
+them (EXTERNAL_EMAIL): they add our mail records and nothing waits for delegation.
 
-For full domains the platform hosts the whole DNS zone in PowerDNS. Nothing
+For delegated domains the platform hosts the whole DNS zone in PowerDNS. Nothing
 reaches the public internet (SSL above all) until public DNS shows the domain
 delegated to the platform nameservers, so provisioning waits for that check.
 """
@@ -20,6 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.enums import (
+    DELEGATED_DOMAIN_MODES,
     DomainStatus,
     OrderStatus,
     ProvisioningJobStatus,
@@ -27,6 +30,7 @@ from app.core.enums import (
     SubdomainStatus,
 )
 from app.db.base import utc_now
+from app.integrations.namecheap import NamecheapClient
 from app.integrations.powerdns import canonical_fqdn
 from app.models.domain import Domain
 from app.models.operations import ProvisioningJob
@@ -185,8 +189,8 @@ async def check_site_delegation(
     resolver: NameserverResolver,
 ) -> bool:
     """Record whether `site` is delegated to the platform nameservers."""
-    if site.domain_mode == SiteDomainMode.GONPE_SUBDOMAIN:
-        return True
+    if site.domain_mode not in DELEGATED_DOMAIN_MODES:
+        return True  # gon.pe subdomains and email-only domains need no delegation
     if site.delegation_verified_at is not None:
         return True
 
@@ -213,7 +217,46 @@ async def check_site_delegation(
 def site_ready_for_provisioning(site: Subdomain | None) -> bool:
     if site is None:
         return False
-    return site.domain_mode == SiteDomainMode.GONPE_SUBDOMAIN or site.delegation_verified_at is not None
+    return site.domain_mode not in DELEGATED_DOMAIN_MODES or site.delegation_verified_at is not None
+
+
+async def point_own_domain_to_platform(
+    db: AsyncSession,
+    *,
+    site: Subdomain,
+    namecheap: NamecheapClient | None,
+    powerdns: DnsClient,
+) -> bool:
+    """Switch the nameservers of a domain the customer bought here (alone) to ours.
+
+    The domain sits in our Namecheap account, so the customer cannot change its
+    nameservers themselves. Done once; returns True when the switch happened now.
+    """
+    if namecheap is None or site.domain_mode != SiteDomainMode.EXTERNAL_DOMAIN:
+        return False
+    if site.delegation_verified_at is not None:
+        return False
+    domain = (
+        await db.execute(
+            select(Domain)
+            .where(
+                Domain.domain_name == site.fqdn,
+                Domain.customer_id == site.customer_id,
+                Domain.status == DomainStatus.ACTIVE,
+                Domain.nameservers_set_at.is_(None),
+            )
+            .order_by(Domain.registered_at.desc().nulls_last())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    if domain is None:
+        return False
+    # The zone must answer before the registry points at our nameservers.
+    await ensure_site_zone(db, powerdns, site)
+    await namecheap.set_custom_nameservers(site.fqdn, powerdns.config.platform_nameservers)
+    domain.nameservers_set_at = utc_now()
+    site.delegation_last_result = "Apuntamos tu dominio a nuestros DNS; falta que se propague (hasta 24 h)."
+    return True
 
 
 async def waiting_jobs_for_site(db: AsyncSession, site: Subdomain) -> list[ProvisioningJob]:
@@ -238,6 +281,7 @@ async def process_pending_delegations(
     powerdns: DnsClient,
     resolver: NameserverResolver,
     dispatch: Callable[[ProvisioningJob], Awaitable[None]] | None = None,
+    namecheap: NamecheapClient | None = None,
     batch_limit: int = 25,
 ) -> dict[str, int]:
     """Check full-domain sites still waiting for delegation; start their jobs once delegated."""
@@ -245,7 +289,7 @@ async def process_pending_delegations(
     stmt = (
         select(Subdomain)
         .where(
-            Subdomain.domain_mode != SiteDomainMode.GONPE_SUBDOMAIN,
+            Subdomain.domain_mode.in_(DELEGATED_DOMAIN_MODES),
             Subdomain.delegation_verified_at.is_(None),
             Subdomain.deleted_at.is_(None),
             Subdomain.status.in_(_LIVE_SITE_STATUSES),
@@ -259,6 +303,7 @@ async def process_pending_delegations(
             continue  # Nothing to delegate until the registration completes.
         counts["checked"] += 1
         try:
+            await point_own_domain_to_platform(db, site=site, namecheap=namecheap, powerdns=powerdns)
             verified = await check_site_delegation(db, site=site, powerdns=powerdns, resolver=resolver)
         except Exception as exc:  # one broken zone must not stop the batch
             site.delegation_checked_at = utc_now()

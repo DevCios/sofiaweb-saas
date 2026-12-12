@@ -8,13 +8,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_customer
 from app.core.config import settings
-from app.core.enums import DomainStatus, OrderStatus, SiteDomainMode, SubdomainStatus
+from app.core.enums import DELEGATED_DOMAIN_MODES, DomainStatus, OrderStatus, SiteDomainMode, SubdomainStatus
 from app.db.base import utc_now
 from app.db.session import get_db
+from app.integrations.namecheap import NamecheapClient
 from app.models.domain import Domain
 from app.models.order import Order
 from app.models.subdomain import Subdomain
 from app.models.user import Customer
+from app.modules.domains.router import get_namecheap_client
 from app.modules.provisioning.providers import DnsClient, get_dns_client
 from app.modules.provisioning.queue import enqueue_provisioning_job
 from app.modules.site_domains.service import (
@@ -22,6 +24,7 @@ from app.modules.site_domains.service import (
     NameserverResolver,
     waiting_jobs_for_site,
     check_site_delegation,
+    point_own_domain_to_platform,
     resolve_public_nameservers,
 )
 
@@ -80,13 +83,13 @@ async def list_my_site_domains(
     dns: DnsClient = Depends(get_dns_client),
     db: AsyncSession = Depends(get_db),
 ) -> list[SiteDomainOut]:
-    """The customer's own domains used by their plans (not gon.pe subdomains)."""
+    """The customer's domains delegated to the platform nameservers (zone hosted by us)."""
     sites = (
         await db.execute(
             select(Subdomain)
             .where(
                 Subdomain.customer_id == customer.id,
-                Subdomain.domain_mode != SiteDomainMode.GONPE_SUBDOMAIN,
+                Subdomain.domain_mode.in_(DELEGATED_DOMAIN_MODES),
                 Subdomain.deleted_at.is_(None),
             )
             .order_by(Subdomain.created_at.desc())
@@ -101,6 +104,7 @@ async def check_my_site_domain(
     customer: Customer = Depends(get_current_customer),
     dns: DnsClient = Depends(get_dns_client),
     resolver: NameserverResolver = Depends(get_nameserver_resolver),
+    namecheap: NamecheapClient = Depends(get_namecheap_client),
     db: AsyncSession = Depends(get_db),
 ) -> SiteDomainOut:
     """Checks now whether the domain points at the platform nameservers."""
@@ -109,7 +113,7 @@ async def check_my_site_domain(
             select(Subdomain).where(
                 Subdomain.id == site_id,
                 Subdomain.customer_id == customer.id,  # anti-IDOR
-                Subdomain.domain_mode != SiteDomainMode.GONPE_SUBDOMAIN,
+                Subdomain.domain_mode.in_(DELEGATED_DOMAIN_MODES),
                 Subdomain.deleted_at.is_(None),
             )
         )
@@ -125,6 +129,12 @@ async def check_my_site_domain(
     recently_checked = last is not None and utc_now() - last < MANUAL_CHECK_INTERVAL
     if site.delegation_verified_at is None and not recently_checked:
         try:
+            await point_own_domain_to_platform(
+                db,
+                site=site,
+                namecheap=namecheap if namecheap.config.is_configured else None,
+                powerdns=dns,
+            )
             verified = await check_site_delegation(db, site=site, powerdns=dns, resolver=resolver)
         except Exception:
             await db.rollback()

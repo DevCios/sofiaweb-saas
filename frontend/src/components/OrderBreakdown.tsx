@@ -61,7 +61,9 @@ export function OrderBreakdown({
               ? "(dominio, 1 año)"
               : mode === "GONPE_SUBDOMAIN"
                 ? "(dominio .gon.pe incluido)"
-                : "(tu dominio)"}
+                : mode === "EXTERNAL_EMAIL"
+                  ? "(tu dominio, solo correo)"
+                  : "(tu dominio)"}
           </span>
         </span>
         <span className="font-semibold text-slate-900">
@@ -83,7 +85,7 @@ export function OrderBreakdown({
           {mode === "REGISTER_DOMAIN" && (
             <li>Dominio {siteName}: se renueva una vez al año (no cada mes).</li>
           )}
-          {mode === "EXTERNAL_DOMAIN" && (
+          {(mode === "EXTERNAL_DOMAIN" || mode === "EXTERNAL_EMAIL") && (
             <li>Tu dominio lo sigues renovando donde lo compraste.</li>
           )}
           {mode === "GONPE_SUBDOMAIN" && <li>El dominio .gon.pe no tiene costo adicional.</li>}

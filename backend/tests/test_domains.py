@@ -136,6 +136,11 @@ class FakeNamecheap:
             )
             return httpx.Response(200, text=_ok(cmd, inner))
 
+        if cmd == "namecheap.domains.dns.setCustom":
+            domain = f"{form['SLD']}.{form['TLD']}"
+            inner = f'<DomainDNSSetCustomResult Domain="{domain}" Updated="true"/>'
+            return httpx.Response(200, text=_ok(cmd, inner))
+
         return httpx.Response(200, text=_error("2011166", "Unknown command"))
 
     def commands(self, name: str) -> list[dict[str, str]]:

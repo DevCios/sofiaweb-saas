@@ -13,6 +13,9 @@ import type {
   DomainContact,
   DomainOrderResponse,
   DomainQuote,
+  EmailDns,
+  MailboxCreatePayload,
+  MailboxItem,
   MySubdomainsResponse,
   Order,
   OrderPaymentStatus,
@@ -349,6 +352,20 @@ export const api = {
       },
       true
     ),
+  emailDns: (emailServiceId: string) =>
+    apiRequest<EmailDns>(`/email-services/${emailServiceId}/dns`, {}, true),
+  checkEmailDns: (emailServiceId: string) =>
+    apiRequest<EmailDns>(`/email-services/${emailServiceId}/dns/check`, { method: "POST" }, true),
+  createMailbox: (emailServiceId: string, payload: MailboxCreatePayload) =>
+    apiRequest<MailboxItem>(
+      `/email-services/${emailServiceId}/mailboxes`,
+      { method: "POST", body: JSON.stringify(payload) },
+      true
+    ),
+  deleteMailbox: (mailboxId: string) =>
+    apiRequest<void>(`/mailboxes/${mailboxId}`, { method: "DELETE" }, true),
+  refreshMailboxUsage: (emailServiceId: string) =>
+    apiRequest<MailboxItem[]>(`/email-services/${emailServiceId}/usage`, { method: "POST" }, true),
   adminProvisioningJobs: () => apiRequest<ProvisioningJob[]>("/admin/provisioning-jobs", {}, true),
   adminRunProvisioningJob: (jobId: string) =>
     apiRequest<ProvisioningJob>(`/admin/provisioning-jobs/${jobId}/run`, { method: "POST" }, true),

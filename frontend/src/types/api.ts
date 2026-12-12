@@ -118,7 +118,8 @@ export interface OrderItem {
 export type OrderType = "PLAN" | "DOMAIN";
 
 /** Where a plan's site lives: gon.pe subdomain, a domain bought with the plan, or the customer's own domain. */
-export type SiteDomainMode = "GONPE_SUBDOMAIN" | "REGISTER_DOMAIN" | "EXTERNAL_DOMAIN";
+// EXTERNAL_EMAIL: the customer's own domain for email only; its DNS stays with them.
+export type SiteDomainMode = "GONPE_SUBDOMAIN" | "REGISTER_DOMAIN" | "EXTERNAL_DOMAIN" | "EXTERNAL_EMAIL";
 
 export interface Order {
   id: string;
@@ -476,9 +477,39 @@ export interface EmailService {
   spf_verified: boolean;
   dkim_verified: boolean;
   dmarc_verified: boolean;
+  mx_verified: boolean;
+  /** False when the customer keeps their own DNS and must add the mail records there. */
+  dns_managed: boolean;
+  max_aliases: number;
   mailboxes: MailboxItem[];
   aliases: EmailAliasItem[];
   created_at: string;
+}
+
+export interface EmailDnsRecord {
+  key: "MX" | "SPF" | "DKIM" | "DMARC";
+  record_type: "MX" | "TXT";
+  host: string;
+  name: string;
+  value: string;
+  priority: number | null;
+  verified: boolean;
+}
+
+export interface EmailDns {
+  email_service_id: string;
+  domain_name: string;
+  managed: boolean;
+  records: EmailDnsRecord[];
+  all_verified: boolean;
+  dns_checked_at: string | null;
+}
+
+export interface MailboxCreatePayload {
+  local_part: string;
+  display_name?: string;
+  quota_mb: number;
+  password: string;
 }
 
 export interface SubscriptionSummary {

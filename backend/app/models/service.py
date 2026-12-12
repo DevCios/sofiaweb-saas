@@ -146,6 +146,9 @@ class EmailDomain(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     spf_verified: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     dkim_verified: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     dmarc_verified: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    mx_verified: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    # Last public DNS check of the mail records (domains whose DNS the customer keeps).
+    dns_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class Mailbox(UUIDPrimaryKeyMixin, TimestampMixin, SoftDeleteMixin, Base):

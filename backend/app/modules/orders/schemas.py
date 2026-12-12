@@ -14,6 +14,7 @@ class OrderCreateRequest(BaseModel):
     - GONPE_SUBDOMAIN: `reservation_token` of a reserved gon.pe subdomain.
     - REGISTER_DOMAIN: `domain` to buy with the plan, plus `registrant_contact`.
     - EXTERNAL_DOMAIN: `domain` the customer already owns elsewhere.
+    - EXTERNAL_EMAIL: `domain` the customer owns, for an email-only plan; its DNS stays with them.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -39,7 +40,7 @@ class OrderCreateRequest(BaseModel):
                 raise ValueError("Un pedido con dominio propio no lleva reserva de subdominio.")
             if self.domain_mode == SiteDomainMode.REGISTER_DOMAIN and self.registrant_contact is None:
                 raise ValueError("Faltan los datos del titular del dominio.")
-            if self.domain_mode == SiteDomainMode.EXTERNAL_DOMAIN and self.registrant_contact is not None:
+            if self.domain_mode != SiteDomainMode.REGISTER_DOMAIN and self.registrant_contact is not None:
                 raise ValueError("Un dominio externo no lleva datos de titular.")
         return self
 

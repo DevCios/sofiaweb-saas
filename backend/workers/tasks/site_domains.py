@@ -1,5 +1,6 @@
 from app.core.config import settings
 from app.db.session import AsyncSessionLocal
+from app.integrations.namecheap import NamecheapClient
 from app.models.operations import ProvisioningJob
 from app.modules.provisioning.providers import dns_client_configured, get_dns_client
 from app.modules.provisioning.queue import enqueue_provisioning_job
@@ -25,6 +26,8 @@ def verify_site_domain_delegations() -> dict[str, int]:
         if task_id:
             job.celery_task_id = task_id
 
+    namecheap = NamecheapClient()
+
     async def _run() -> dict[str, int]:
         async with AsyncSessionLocal() as session:
             return await process_pending_delegations(
@@ -32,6 +35,8 @@ def verify_site_domain_delegations() -> dict[str, int]:
                 powerdns=dns,
                 resolver=resolve_public_nameservers,
                 dispatch=_dispatch,
+                # Domains bought here get their nameservers switched for the customer.
+                namecheap=namecheap if namecheap.config.is_configured else None,
             )
 
     return run_async(_run())

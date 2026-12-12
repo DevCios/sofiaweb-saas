@@ -92,6 +92,10 @@ class EmailServiceOut(BaseModel):
     spf_verified: bool
     dkim_verified: bool
     dmarc_verified: bool
+    mx_verified: bool = False
+    # False when the customer keeps their own DNS and must add the mail records there.
+    dns_managed: bool = True
+    max_aliases: int = 0
     mailboxes: list[MailboxOut] = Field(default_factory=list)
     aliases: list[EmailAliasOut] = Field(default_factory=list)
     created_at: datetime

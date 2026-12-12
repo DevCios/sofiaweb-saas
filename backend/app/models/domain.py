@@ -63,6 +63,10 @@ class Domain(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     registered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
 
+    # When we pointed the domain at the platform nameservers through the Namecheap
+    # API (a domain bought alone that later backs a plan).
+    nameservers_set_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
     registration_attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     last_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)

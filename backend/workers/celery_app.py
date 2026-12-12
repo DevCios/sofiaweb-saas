@@ -12,6 +12,7 @@ celery_app = Celery(
         "workers.tasks.operations",
         "workers.tasks.domains",
         "workers.tasks.site_domains",
+        "workers.tasks.email_dns",
     ],
 )
 
@@ -38,6 +39,11 @@ celery_app.conf.update(
         "verify-site-domain-delegations": {
             "task": "workers.tasks.site_domains.verify_site_domain_delegations",
             "schedule": 300.0,  # every 5 minutes
+        },
+        # Checks the mail records customers add to domains whose DNS they keep
+        "verify-customer-email-dns": {
+            "task": "workers.tasks.email_dns.verify_customer_email_dns",
+            "schedule": 600.0,  # every 10 minutes
         },
         "expire-stale-subdomain-reservations": {
             "task": "workers.tasks.payments.expire_stale_subdomain_reservations",

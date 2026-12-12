@@ -50,6 +50,13 @@ class SiteDomainMode(str, Enum):
     GONPE_SUBDOMAIN = "GONPE_SUBDOMAIN"  # minegocio.gon.pe
     REGISTER_DOMAIN = "REGISTER_DOMAIN"  # new domain bought in the same order
     EXTERNAL_DOMAIN = "EXTERNAL_DOMAIN"  # customer's own domain, delegated to our nameservers
+    # Customer's own domain for email only: their DNS stays where it is and they
+    # add our mail records (MX, SPF, DKIM, DMARC) there. Max 15 chars (column size).
+    EXTERNAL_EMAIL = "EXTERNAL_EMAIL"
+
+
+# Full domains whose whole DNS zone the platform hosts (delegated to our nameservers).
+DELEGATED_DOMAIN_MODES = frozenset({SiteDomainMode.REGISTER_DOMAIN, SiteDomainMode.EXTERNAL_DOMAIN})
 
 
 class DomainStatus(str, Enum):

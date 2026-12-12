@@ -17,6 +17,7 @@ from app.api.deps import (
 from app.core.config import settings
 from app.core.enums import (
     ORDER_ALLOWED_TRANSITIONS,
+    DomainStatus,
     OrderStatus,
     ReservationStatus,
     SiteDomainMode,
@@ -27,6 +28,7 @@ from app.integrations.namecheap import NamecheapClient
 from app.db.base import utc_now
 from app.db.session import get_db
 from app.integrations.pay_sofia import PaySofiaClient
+from app.models.domain import Domain
 from app.models.operations import AuditLog
 from app.models.order import Order, OrderItem
 from app.models.plan import Plan
@@ -68,6 +70,7 @@ async def create_order(
     # 1. Where the site will live: a reserved gon.pe subdomain or a full domain
     reservation: SubdomainReservation | None = None
     domain_quote: DomainQuote | None = None
+    domain_mode = payload.domain_mode
     if payload.domain_mode == SiteDomainMode.GONPE_SUBDOMAIN:
         reservation = await validate_active_reservation_for_customer(
             db, payload.reservation_token or "", customer
@@ -96,6 +99,27 @@ async def create_order(
             detail="El plan seleccionado no existe o no está disponible.",
         )
 
+    if domain_mode == SiteDomainMode.EXTERNAL_EMAIL:
+        # Keeping their own DNS only works for email: a website would need our A records too.
+        if plan.includes_hosting or not plan.includes_email:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Para conservar los DNS de tu dominio elige un plan solo de correo.",
+            )
+        # A domain bought here has no DNS the customer can edit: we host its zone instead
+        # and switch its nameservers ourselves.
+        bought_here = (
+            await db.execute(
+                select(Domain.id).where(
+                    Domain.domain_name == site_fqdn,
+                    Domain.customer_id == customer.id,
+                    Domain.status == DomainStatus.ACTIVE,
+                )
+            )
+        ).first()
+        if bought_here is not None:
+            domain_mode = SiteDomainMode.EXTERNAL_DOMAIN
+
     now = utc_now()
     order_expires_at = now + timedelta(minutes=settings.ORDER_EXPIRES_MINUTES)
 
@@ -103,7 +127,7 @@ async def create_order(
     order = Order(
         order_ref=_generate_order_ref(),
         customer_id=customer.id,
-        domain_mode=payload.domain_mode,
+        domain_mode=domain_mode,
         subdomain_fqdn=site_fqdn,
         status=OrderStatus.PENDING_PAYMENT,
         currency=plan.currency,
