@@ -234,7 +234,7 @@ export default function ServiceWizardPage() {
     try {
       const updated = await api.confirmWizard(orderId, confirmChecked);
       hydrateFromState(updated);
-      setNotice("¡Configuración confirmada! Tu aprovisionamiento quedó en cola.");
+      setNotice("¡Configuración confirmada! Ya empezamos a instalar tu servicio.");
     } catch (err) {
       setError(err instanceof Error ? err.message : "No se pudo confirmar la configuración.");
     } finally {
@@ -265,7 +265,7 @@ export default function ServiceWizardPage() {
       <div className="min-h-screen bg-slate-50">
         <Navbar />
         <div className="mx-auto max-w-4xl px-4 py-16 text-center text-sm text-slate-500">
-          Cargando wizard de configuración...
+          Cargando la configuración de tu servicio...
         </div>
       </div>
     );
@@ -277,7 +277,7 @@ export default function ServiceWizardPage() {
       <main className="mx-auto w-full max-w-4xl px-4 py-10 space-y-6">
         {!wizard ? (
           <div className="rounded-2xl border border-rose-200 bg-white p-8 text-center">
-            <h1 className="text-xl font-bold text-slate-900">Wizard no disponible</h1>
+            <h1 className="text-xl font-bold text-slate-900">Configuración no disponible</h1>
             <p className="mt-2 text-sm text-rose-700">
               {error || "El pedido no está habilitado para configuración."}
             </p>
@@ -295,7 +295,7 @@ export default function ServiceWizardPage() {
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <span className="text-xs font-semibold uppercase tracking-wider text-indigo-600">
-                    Wizard de configuración post-pago
+                    Configura tu servicio
                   </span>
                   <h1 className="mt-1 text-2xl font-bold text-slate-900">
                     {wizard.subdomain_fqdn}
@@ -377,7 +377,7 @@ export default function ServiceWizardPage() {
                   <h2 className="text-lg font-bold">¡Configuración confirmada! Tu servicio se está instalando</h2>
                 </div>
                 <p className="text-sm text-emerald-900">
-                  Iniciamos el aprovisionamiento automático para <strong>{wizard.subdomain_fqdn}</strong>.
+                  Iniciamos la instalación automática de <strong>{wizard.subdomain_fqdn}</strong>.
                   El proceso completo suele tardar entre <strong>2 y 5 minutos</strong> (pasos como
                   la propagación DNS, la instalación de WordPress y la emisión del certificado SSL HTTPS
                   toman unos minutos y son completamente normales).
@@ -939,7 +939,7 @@ export default function ServiceWizardPage() {
                       />
                       <span>
                         Confirmo que los datos ingresados son correctos y autorizo a GON.PE a
-                        iniciar el aprovisionamiento automatizado de mi subdominio{" "}
+                        instalar automáticamente mi página web y correos en{" "}
                         <strong>{wizard.subdomain_fqdn}</strong>.
                       </span>
                     </label>
@@ -953,7 +953,7 @@ export default function ServiceWizardPage() {
                       <ShieldCheck className="h-4 w-4" />
                       {saving
                         ? "Confirmando..."
-                        : "Confirmar e iniciar aprovisionamiento automático"}
+                        : "Confirmar e instalar mi servicio"}
                     </button>
                   </div>
                 )}

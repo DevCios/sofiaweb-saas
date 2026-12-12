@@ -7,6 +7,18 @@ const CYCLE: Record<BillingCycle, { first: string; every: string }> = {
   ANNUAL: { first: "1er año", every: "cada año" },
 };
 
+const PER: Record<BillingCycle, string> = {
+  MONTHLY: "/mes",
+  QUARTERLY: "/trimestre",
+  SEMIANNUAL: "/semestre",
+  ANNUAL: "/año",
+};
+
+/** Short price suffix for a billing cycle, e.g. "/mes". */
+export function perCycle(cycle?: BillingCycle): string {
+  return PER[cycle ?? "MONTHLY"] ?? "/mes";
+}
+
 function money(value: number): string {
   return value.toFixed(2);
 }

@@ -4,16 +4,24 @@ import Link from "next/link";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { LogOut, ShieldCheck, User as UserIcon } from "lucide-react";
+import { LogOut, Menu, ShieldCheck, User as UserIcon, X } from "lucide-react";
 
 import { useBranding } from "@/components/BrandingProvider";
 import { clearSession, getStoredUser } from "@/lib/api";
 import type { UserOut } from "@/types/api";
 
+const NAV_LINKS = [
+  { href: "/#planes", label: "Planes" },
+  { href: "/#subdominio", label: "Dominio .gon.pe" },
+  { href: "/dominios", label: "Dominios" },
+  { href: "/#como-funciona", label: "Cómo funciona" },
+];
+
 export function Navbar() {
   const { branding } = useBranding();
   const router = useRouter();
   const [user, setUser] = useState<UserOut | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
 
   useEffect(() => {
     setUser(getStoredUser());
@@ -39,26 +47,19 @@ export function Navbar() {
             height={730}
             priority
             unoptimized
-            className="h-12 w-auto object-contain"
+            className="h-10 w-auto object-contain sm:h-12"
           />
         </Link>
 
         <nav className="hidden items-center gap-6 text-sm font-medium text-slate-600 md:flex">
-          <Link href="/#planes" className="hover:text-indigo-600 transition">
-            Planes
-          </Link>
-          <Link href="/#subdominio" className="hover:text-indigo-600 transition">
-            Dominio .gon.pe
-          </Link>
-          <Link href="/dominios" className="hover:text-indigo-600 transition">
-            Dominios
-          </Link>
-          <Link href="/#como-funciona" className="hover:text-indigo-600 transition">
-            Cómo funciona
-          </Link>
+          {NAV_LINKS.map((link) => (
+            <Link key={link.href} href={link.href} className="hover:text-indigo-600 transition">
+              {link.label}
+            </Link>
+          ))}
         </nav>
 
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2 sm:gap-3">
           {user ? (
             <>
               {isAdmin && (
@@ -78,8 +79,10 @@ export function Navbar() {
                 Mi Panel
               </Link>
               <button
+                type="button"
                 onClick={handleLogout}
                 title="Cerrar sesión"
+                aria-label="Cerrar sesión"
                 className="rounded-lg border border-slate-200 p-2 text-slate-500 hover:bg-slate-100 hover:text-slate-700 transition"
               >
                 <LogOut className="h-4 w-4" />
@@ -89,20 +92,54 @@ export function Navbar() {
             <>
               <Link
                 href="/login"
-                className="rounded-lg px-3.5 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 transition"
+                className="hidden whitespace-nowrap rounded-lg px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 transition sm:inline-block"
               >
                 Ingresar
               </Link>
               <Link
                 href="/register"
-                className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700 transition"
+                className="whitespace-nowrap rounded-lg bg-indigo-600 px-3.5 py-2 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700 transition"
               >
                 Crear cuenta
               </Link>
             </>
           )}
+          <button
+            type="button"
+            onClick={() => setMenuOpen((open) => !open)}
+            aria-label={menuOpen ? "Cerrar menú" : "Abrir menú"}
+            aria-expanded={menuOpen}
+            aria-controls="menu-movil"
+            className="rounded-lg border border-slate-200 p-2 text-slate-600 hover:bg-slate-100 transition md:hidden"
+          >
+            {menuOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
+          </button>
         </div>
       </div>
+
+      {menuOpen && (
+        <nav id="menu-movil" className="border-t border-slate-200 bg-white px-4 py-2 md:hidden">
+          {NAV_LINKS.map((link) => (
+            <Link
+              key={link.href}
+              href={link.href}
+              onClick={() => setMenuOpen(false)}
+              className="block rounded-lg px-3 py-3 text-sm font-medium text-slate-700 hover:bg-slate-100"
+            >
+              {link.label}
+            </Link>
+          ))}
+          {!user && (
+            <Link
+              href="/login"
+              onClick={() => setMenuOpen(false)}
+              className="block rounded-lg px-3 py-3 text-sm font-semibold text-indigo-700 hover:bg-slate-100 sm:hidden"
+            >
+              Ingresar
+            </Link>
+          )}
+        </nav>
+      )}
     </header>
   );
 }

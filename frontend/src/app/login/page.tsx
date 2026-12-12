@@ -51,7 +51,7 @@ export default function LoginPage() {
 
         <h1 className="text-center text-xl font-bold text-slate-900">Ingresa a tu panel</h1>
         <p className="mt-1 text-center text-sm text-slate-500">
-          Administra tus subdominios, WordPress y correos empresariales.
+          Administra tu página web, dominios y correos empresariales.
         </p>
 
         {error && (

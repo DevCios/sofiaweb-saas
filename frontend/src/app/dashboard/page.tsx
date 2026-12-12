@@ -54,7 +54,7 @@ const MENU: { key: TabKey; label: string; icon: typeof Home }[] = [
   { key: "web", label: "Mis páginas web", icon: Server },
   { key: "correos", label: "Mis correos", icon: Mail },
   { key: "dominios", label: "Mis dominios", icon: Link2 },
-  { key: "subdominios", label: "Mis subdominios", icon: Globe },
+  { key: "subdominios", label: "Mis dominios .gon.pe", icon: Globe },
   { key: "pedidos", label: "Mis pedidos", icon: Receipt },
   { key: "pagos", label: "Pagos", icon: CreditCard },
   { key: "suscripciones", label: "Suscripciones", icon: RefreshCw },
@@ -318,14 +318,14 @@ export default function ClientDashboardPage() {
                 <div>
                   <h1 className="text-2xl font-bold text-slate-900">Panel del Cliente</h1>
                   <p className="text-sm text-slate-500">
-                    Administra tus subdominios gon.pe, sitios WordPress y correos desde un solo lugar.
+                    Administra tus páginas web, dominios y correos desde un solo lugar.
                   </p>
                 </div>
                 <Link
                   href="/#subdominio"
                   className="rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 transition"
                 >
-                  + Contratar nuevo subdominio
+                  + Contratar nueva página web
                 </Link>
               </div>
 
@@ -336,7 +336,7 @@ export default function ClientDashboardPage() {
                 </div>
                 <div className="rounded-2xl border border-slate-200 bg-white p-5">
                   <p className="text-xs font-semibold uppercase text-slate-500">
-                    Subdominios activos
+                    Dominios .gon.pe activos
                   </p>
                   <p className="mt-2 text-3xl font-extrabold text-slate-900">
                     {gonpeSubdomains.length}
@@ -505,11 +505,11 @@ export default function ClientDashboardPage() {
           {tab === "subdominios" && (
             <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-6">
               <div>
-                <h2 className="text-lg font-bold text-slate-900 mb-2">Subdominios registrados</h2>
+                <h2 className="text-lg font-bold text-slate-900 mb-2">Dominios .gon.pe registrados</h2>
                 {gonpeSubdomains.length === 0 ? (
                   <p className="text-sm text-slate-500">
-                    Tus subdominios se activarán automáticamente tras confirmar el pago y completar
-                    el wizard.
+                    Tus dominios .gon.pe se activan automáticamente al confirmar el pago y terminar
+                    de configurar tu sitio.
                   </p>
                 ) : (
                   <ul className="space-y-2">
@@ -686,10 +686,10 @@ export default function ClientDashboardPage() {
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h2 className="text-lg font-bold text-slate-900">
-                    Estado de Aprovisionamiento y Servicios
+                    Estado de instalación de tus servicios
                   </h2>
                   <p className="text-xs text-slate-500">
-                    Sigue paso a paso la instalación automática de tu subdominio, sitio web y correo empresarial.
+                    Sigue paso a paso la instalación automática de tu dominio, sitio web y correo empresarial.
                   </p>
                 </div>
                 <button
@@ -703,7 +703,7 @@ export default function ClientDashboardPage() {
               </div>
               {services.provisioning_jobs.length === 0 ? (
                 <p className="text-sm text-slate-500">
-                  Aún no tienes trabajos de aprovisionamiento iniciados.
+                  Aún no hay instalaciones en curso.
                 </p>
               ) : (
                 <div className="space-y-4">
@@ -906,7 +906,7 @@ export default function ClientDashboardPage() {
               </div>
               {!services.subscriptions || services.subscriptions.length === 0 ? (
                 <p className="text-sm text-slate-500">
-                  Aún no tienes suscripciones activas. Se activan automáticamente al completar el aprovisionamiento de tu pedido.
+                  Aún no tienes suscripciones activas. Se activan automáticamente cuando termina la instalación de tu pedido.
                 </p>
               ) : (
                 <div className="space-y-3">
@@ -955,7 +955,7 @@ export default function ClientDashboardPage() {
               <div>
                 <h2 className="text-lg font-bold text-slate-900">Centro de Soporte {branding.brand_name}</h2>
                 <p className="text-xs text-slate-500">
-                  ¿Necesitas ayuda con tu subdominio, WordPress o correos? Escríbenos directamente.
+                  ¿Necesitas ayuda con tu dominio, página web o correos? Escríbenos directamente.
                 </p>
               </div>
 
@@ -963,7 +963,7 @@ export default function ClientDashboardPage() {
                 <div className="rounded-xl border border-slate-200 p-4 space-y-2">
                   <p className="text-sm font-bold text-slate-900">Correo de soporte técnico</p>
                   <p className="text-xs text-slate-600">
-                    Indica tu subdominio y número de pedido para atenderte más rápido.
+                    Indica tu dominio y número de pedido para atenderte más rápido.
                   </p>
                   <a
                     href={`mailto:${branding.support_email || "soporte@gon.pe"}`}

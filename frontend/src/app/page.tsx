@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowRight,
   Check,
@@ -19,7 +19,7 @@ import {
 
 import { Navbar } from "@/components/Navbar";
 import { useBranding } from "@/components/BrandingProvider";
-import { OrderBreakdown } from "@/components/OrderBreakdown";
+import { OrderBreakdown, perCycle } from "@/components/OrderBreakdown";
 import { api, getStoredUser, saveCheckoutDraft } from "@/lib/api";
 import type {
   DomainQuote,
@@ -77,7 +77,9 @@ export default function HomePage() {
         ? (domainQuote?.available ? domainQuote.domain : null)
         : ownDomain;
 
-  useEffect(() => {
+  const loadPlans = useCallback(() => {
+    setLoadingPlans(true);
+    setPlansError(null);
     api
       .listPlans()
       .then((data) => {
@@ -88,6 +90,22 @@ export default function HomePage() {
       .catch((err: Error) => setPlansError(err.message))
       .finally(() => setLoadingPlans(false));
   }, []);
+
+  useEffect(() => {
+    loadPlans();
+  }, [loadPlans]);
+
+  // The sticky bar only shows while the in-card "Continuar al pago" button is off screen,
+  // so the customer never sees two payment buttons at once.
+  const payButtonRef = useRef<HTMLButtonElement | null>(null);
+  const [payButtonVisible, setPayButtonVisible] = useState(true);
+  useEffect(() => {
+    const el = payButtonRef.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(([entry]) => setPayButtonVisible(entry.isIntersecting));
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [siteName, selectedPlan]);
 
   const handleCheckSubdomain = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -221,8 +239,10 @@ export default function HomePage() {
                       : "border-slate-200 hover:border-slate-300"
                   }`}
                 >
-                  <span className="block text-sm font-semibold text-slate-900">{tab.title}</span>
-                  <span className="block text-[11px] text-slate-500">{tab.hint}</span>
+                  <span className="block text-xs font-semibold leading-tight text-slate-900 sm:text-sm">
+                    {tab.title}
+                  </span>
+                  <span className="hidden text-[11px] text-slate-500 sm:block">{tab.hint}</span>
                 </button>
               ))}
             </div>
@@ -466,7 +486,7 @@ export default function HomePage() {
                           <span className="block text-sm font-semibold text-slate-900">{plan.name}</span>
                           <span className="block text-xs text-slate-500">
                             S/ {plan.price_pen}
-                            {plan.billing_cycle === "MONTHLY" ? "/mes" : ""}
+                            {perCycle(plan.billing_cycle)}
                           </span>
                         </button>
                       );
@@ -487,6 +507,7 @@ export default function HomePage() {
                       />
                     </div>
                     <button
+                      ref={payButtonRef}
                       type="button"
                       onClick={handleContinueCheckout}
                       className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-5 py-3 text-sm font-semibold text-white hover:bg-indigo-700 transition"
@@ -513,11 +534,11 @@ export default function HomePage() {
       <section id="planes" className="mx-auto w-full max-w-7xl px-4 py-16 sm:px-6 lg:px-8">
         <div className="text-center max-w-2xl mx-auto mb-12">
           <h2 className="text-3xl font-bold tracking-tight text-slate-900">
-            Planes comerciales claros en Soles (PEN)
+            Planes claros, en soles
           </h2>
           <p className="mt-2 text-slate-600">
-            Todos los planes incluyen tu subdominio propio bajo <strong>gon.pe</strong>, gestión
-            centralizada y aislamiento de recursos.
+            Todos los planes funcionan con un dominio .gon.pe incluido, un dominio nuevo o el que
+            ya tienes. Sin costos ocultos.
           </p>
         </div>
 
@@ -529,8 +550,14 @@ export default function HomePage() {
           </div>
         ) : plansError ? (
           <div className="rounded-xl border border-rose-200 bg-rose-50 p-6 text-center text-sm text-rose-700">
-            No se pudieron cargar los planes desde el API ({plansError}). Asegúrate de tener el
-            backend FastAPI activo.
+            <p>No pudimos cargar los planes en este momento.</p>
+            <button
+              type="button"
+              onClick={loadPlans}
+              className="mt-3 rounded-lg bg-white px-4 py-2 text-sm font-semibold text-rose-700 ring-1 ring-rose-200 hover:bg-rose-100 transition"
+            >
+              Intentar de nuevo
+            </button>
           </div>
         ) : (
           <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-4">
@@ -576,7 +603,9 @@ export default function HomePage() {
                     <span className="text-4xl font-extrabold tracking-tight text-slate-900">
                       {plan.price_pen}
                     </span>
-                    <span className="text-xs font-medium text-slate-500">/mes</span>
+                    <span className="text-xs font-medium text-slate-500">
+                      {perCycle(plan.billing_cycle)}
+                    </span>
                   </div>
 
                   <ul className="mt-6 flex-1 space-y-2.5 text-sm text-slate-600">
@@ -615,32 +644,32 @@ export default function HomePage() {
       <section id="como-funciona" className="border-t border-slate-200 bg-white py-16">
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
           <h2 className="text-center text-2xl font-bold text-slate-900 mb-10">
-            Flujo automatizado de contratación
+            Así de simple
           </h2>
           <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
             {[
               {
                 step: "01",
-                title: "Plan y Subdominio",
-                desc: "Elige entre los 4 planes y reserva temporalmente tu subdominio .gon.pe.",
+                title: "Elige tu dominio y plan",
+                desc: "Usa un dominio .gon.pe incluido, compra uno nuevo o conecta el que ya tienes.",
                 icon: Globe,
               },
               {
                 step: "02",
-                title: "Pedido y Pago Seguro",
-                desc: "Registra tu cuenta y paga en soles mediante PAY SOFIA con verificación real.",
+                title: "Paga seguro en soles",
+                desc: "Crea tu cuenta y paga con PAY SOFIA. Solo pagas lo que ves en el resumen.",
                 icon: Lock,
               },
               {
                 step: "03",
-                title: "Wizard Post-Pago",
-                desc: "Elige WordPress o sube tu propio sitio estático; también puedes crear buzones empresariales.",
+                title: "Configura tu sitio",
+                desc: "Elige WordPress o sube tu propio sitio y crea los correos de tu empresa.",
                 icon: Mail,
               },
               {
                 step: "04",
-                title: "Aprovisionamiento Automático",
-                desc: "DNS, SSL, tu sitio web y correo se despliegan y verifican automáticamente.",
+                title: "Instalamos todo por ti",
+                desc: "Tu web, correo y candado SSL quedan listos en minutos, sin tocar nada técnico.",
                 icon: Server,
               },
             ].map((item) => (
@@ -658,12 +687,13 @@ export default function HomePage() {
       </section>
 
       {/* Sticky summary bar when both plan & reservation are ready */}
-      {selectedPlan && siteName && (
+      {selectedPlan && siteName && !payButtonVisible && (
         <div className="sticky bottom-0 z-30 border-t border-indigo-200 bg-indigo-950 text-white px-4 py-3.5 shadow-xl">
           <div className="mx-auto flex max-w-7xl flex-col sm:flex-row items-center justify-between gap-3">
             <div className="text-sm">
               <span className="font-semibold text-indigo-200">Tu selección:</span>{" "}
-              <strong>{selectedPlan.name}</strong> (S/ {selectedPlan.price_pen}/mes) +{" "}
+              <strong>{selectedPlan.name}</strong> (S/ {selectedPlan.price_pen}
+              {perCycle(selectedPlan.billing_cycle)}) +{" "}
               <span className="rounded bg-indigo-800 px-2 py-0.5 font-mono text-xs">
                 {siteName}
               </span>
@@ -676,7 +706,7 @@ export default function HomePage() {
               onClick={handleContinueCheckout}
               className="inline-flex items-center gap-2 rounded-xl bg-white px-5 py-2 text-sm font-bold text-indigo-950 hover:bg-indigo-50 transition"
             >
-              Continuar al pedido
+              Continuar al pago
               <ArrowRight className="h-4 w-4" />
             </button>
           </div>

@@ -121,9 +121,9 @@ function PaymentResultContent() {
                     ¡Pago aprobado y confirmado!
                   </h1>
                   <p className="mt-1 text-sm text-emerald-800">
-                    Tu subdominio <strong className="font-mono">{statusData.subdomain_fqdn}</strong>{" "}
-                    ha sido asegurado. Ahora puedes configurar tu WordPress y buzones de correo en
-                    el Wizard (Fase 3).
+                    Tu dominio <strong className="font-mono">{statusData.subdomain_fqdn}</strong>{" "}
+                    quedó asegurado. Ahora configura tu página web y tus correos para que los
+                    instalemos.
                   </p>
                 </div>
               </div>
