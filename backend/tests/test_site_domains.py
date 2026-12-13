@@ -361,7 +361,11 @@ async def test_plan_with_new_domain_charges_both_and_registers_on_platform_names
     fake_pay: FakePaySofiaServer,
     vps2: FakeZonedVps2,
     resolver: FakeResolver,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from app.modules.domains import service as domains_service
+
+    monkeypatch.setattr(domains_service, "get_dns_client", lambda: vps2.build_providers().powerdns)
     owner = await _customer(client, "plan-dominio@ejemplo.pe")
     plan = await _plan(client)
 
