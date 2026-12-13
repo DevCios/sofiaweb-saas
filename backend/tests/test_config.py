@@ -28,3 +28,8 @@ def test_production_accepts_real_secrets() -> None:
         TURNSTILE_SECRET_KEY=STRONG,
     )
     assert cfg.APP_ENV == "production"
+
+
+def test_smtp_username_fallback_populates_smtp_user() -> None:
+    cfg = Settings(SMTP_USER="", SMTP_USERNAME="no-reply@gon.pe")
+    assert cfg.SMTP_USER == "no-reply@gon.pe"

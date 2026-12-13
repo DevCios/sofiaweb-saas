@@ -24,6 +24,7 @@ class Settings(BaseSettings):
     SMTP_HOST: str = ""
     SMTP_PORT: int = 587
     SMTP_USER: str = ""
+    SMTP_USERNAME: str = ""
     SMTP_PASSWORD: str = ""
     SMTP_FROM_EMAIL: str = "no-reply@gon.pe"
     SMTP_FROM_NAME: str = "GON.PE"
@@ -88,6 +89,8 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def require_real_secrets_in_production(self) -> "Settings":
+        if not self.SMTP_USER.strip() and self.SMTP_USERNAME.strip():
+            self.SMTP_USER = self.SMTP_USERNAME.strip()
         if self.APP_ENV != "production":
             return self
         weak: list[str] = []
